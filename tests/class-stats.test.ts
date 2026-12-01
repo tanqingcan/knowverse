@@ -33,7 +33,7 @@ describe("class_stats 增量维护", () => {
     expect(st.shared_planet_count).toBe(1);
 
     const cid = await concept("左外连接");
-    await withTx((c) => addEvidence(c, { userId: b.id, conceptId: cid, kind: "note", detail: "活跃测试" }));
+    await withTx(async (c) => { const n = await c.query(`INSERT INTO notes (user_id, concept_id, title, content) VALUES ($1,$2,$3,$4) RETURNING id`, [b.id, cid, "活跃测试", "测试"]); return addEvidence(c, { userId: b.id, conceptId: cid, kind: "note", noteId: n.rows[0].id, detail: "活跃测试" }); }); // 笔记证据须指向真实笔记（不变量 E3）
     st = await q1<any>(`SELECT last_active_at FROM class_stats WHERE class_id = $1`, [classId]);
     expect(st.last_active_at).not.toBeNull();
 

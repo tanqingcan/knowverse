@@ -68,7 +68,7 @@ describe("audit_log（分区 + 触发器 + RLS）", () => {
     expect(joined!.n).toBeGreaterThan(0);
 
     const cid = await concept("左外连接");
-    await withTx((c) => addEvidence(c, { userId: b.id, conceptId: cid, kind: "note", detail: "审计测试笔记" }));
+    await withTx(async (c) => { const n = await c.query(`INSERT INTO notes (user_id, concept_id, title, content) VALUES ($1,$2,$3,$4) RETURNING id`, [b.id, cid, "审计测试笔记", "测试"]); return addEvidence(c, { userId: b.id, conceptId: cid, kind: "note", noteId: n.rows[0].id, detail: "审计测试笔记" }); }); // 笔记证据须指向真实笔记（不变量 E3）
     const ev = await q1<{ n: number }>(
       `SELECT count(*)::int n FROM audit_log WHERE table_name = 'learning_evidence' AND op = 'INSERT' AND new_row->>'user_id' = $1`, [b.id]);
     expect(ev!.n).toBeGreaterThan(0);

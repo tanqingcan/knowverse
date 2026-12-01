@@ -30,9 +30,10 @@ describe("草叶 bladeGeo", () => {
 });
 
 describe("草丛 grassTuftGeo", () => {
-  it("由 8 片草叶合并而成（8 × 32 三角）", () => {
+  it("由 6 片草叶合并而成（6 × 8 三角：4 棱侧面、不封顶，性能优化后）", () => {
     const g = grassTuftGeo();
-    expect(g.attributes.position.count).toBe(8 * TRIS_PER_BLADE * 3);
+    const TRIS_PER_TUFT_BLADE = 4 * 2; // 4 段侧面 × 每段 2 个三角；草丛叶片 openEnded，无端盖
+    expect(g.attributes.position.count).toBe(6 * TRIS_PER_TUFT_BLADE * 3);
   });
 
   it("包围盒贴合地面且高度在合理范围（0.03–0.06）", () => {
