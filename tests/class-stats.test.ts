@@ -8,9 +8,9 @@
  *   - 并发加入不会漏计（原子自增）。
  */
 import { describe, expect, it } from "vitest";
-import { q, q1, withTx } from "@/db";
+import { q, q1 } from "@/db";
 import { createClass, joinClass, setSharing } from "@/server/classes";
-import { addEvidence } from "@/server/growth";
+import { createNote } from "@/server/world";
 import { concept, makeUser } from "./helpers";
 
 async function driftCount(classId: string) {
@@ -33,7 +33,7 @@ describe("class_stats 增量维护", () => {
     expect(st.shared_planet_count).toBe(1);
 
     const cid = await concept("左外连接");
-    await withTx((c) => addEvidence(c, { userId: b.id, conceptId: cid, kind: "note", detail: "活跃测试" }));
+    await createNote(b, { conceptId: cid, title: "活跃测试笔记", content: "查询保留左侧记录。" });
     st = await q1<any>(`SELECT last_active_at FROM class_stats WHERE class_id = $1`, [classId]);
     expect(st.last_active_at).not.toBeNull();
 

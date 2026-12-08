@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "pg";
 import { q, q1, runAsUser, withTx } from "@/db";
 import { createClass, joinClass, setSharing } from "@/server/classes";
-import { addEvidence } from "@/server/growth";
+import { createNote } from "@/server/world";
 import { archiveConversation, conversationArchive, conversationWindow, restoreConversation, sendMessage } from "@/server/chat";
 import { listConversations } from "@/server/history";
 import { concept, makeUser } from "./helpers";
@@ -90,10 +90,12 @@ describe("audit_log（分区 + 触发器 + RLS）", () => {
     expect(joined!.n).toBeGreaterThan(0);
 
     const cid = await concept("左外连接");
-    await withTx((c) => addEvidence(c, { userId: b.id, conceptId: cid, kind: "note", detail: "审计测试笔记" }));
-    const ev = await q1<{ n: number }>(
-      `SELECT count(*)::int n FROM audit_log WHERE table_name = 'learning_evidence' AND op = 'INSERT' AND new_row->>'user_id' = $1`, [b.id]);
-    expect(ev!.n).toBeGreaterThan(0);
+    const { noteId } = await runAsUser(b.id, () => createNote(b, { conceptId: cid, title: "审计测试笔记", content: "左外连接保留左侧记录。" }));
+    const ev = await q1<{ noteId: string }>(
+      `SELECT new_row->>'note_id' AS "noteId" FROM audit_log
+       WHERE actor_user_id = $1 AND table_name = 'learning_evidence' AND op = 'INSERT'
+         AND new_row->>'user_id' = $1::text AND new_row->>'kind' = 'note'`, [b.id]);
+    expect(ev?.noteId).toBe(noteId);
     void classId;
   });
 
