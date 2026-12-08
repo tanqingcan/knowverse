@@ -73,6 +73,7 @@ async function experimentLostUpdate(): Promise<Row[]> {
   // 修复：SELECT ... FOR UPDATE
   await resetCounter();
   await a.query("BEGIN");
+  await b.query("BEGIN"); // B 的行锁需要持有到更新完成。
   const lock = Number((await q1(a, `SELECT value FROM lab.counter WHERE id = 1 FOR UPDATE`)).value);
   const blocked = b.query(`SELECT value FROM lab.counter WHERE id = 1 FOR UPDATE`); // 会阻塞
   await sleep(150);
