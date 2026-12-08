@@ -16,22 +16,23 @@ const VERDICT: Record<string, string> = { correct: "正确", partial: "部分满
 const KIND: Record<string, string> = { sql: "SQL", choice: "选择", numeric: "计算", open: "解释" };
 
 export function PracticePanel() {
-  const { panel, setPanelPatch, toast } = useSpace();
+  const { panel, setPanelPatch, toast, readOnly } = useSpace();
   const [starting, setStarting] = useState(false);
   useEffect(() => {
-    if (!panel.taskVersionId || panel.attemptId) return;
+    if (readOnly || !panel.taskVersionId || panel.attemptId) return;
     setStarting(true);
     api<any>("/api/practice/start", { body: { taskVersionId: panel.taskVersionId, mode: panel.mode ?? "guided" } })
       .then((v) => setPanelPatch({ attemptId: v.attempt.id, taskVersionId: null, mode: null }))
       .catch((e) => toast(e.message, "error")).finally(() => setStarting(false));
-  }, [panel.taskVersionId, panel.attemptId, panel.mode, setPanelPatch, toast]);
+  }, [panel.taskVersionId, panel.attemptId, panel.mode, setPanelPatch, toast, readOnly]);
   if (starting) return <div className="panel-body"><p className="muted">正在准备题目…</p></div>;
   if (panel.attemptId) return <Attempt id={panel.attemptId} />;
+  if (readOnly && panel.taskVersionId) return <Attempt key={panel.taskVersionId} taskVersionId={panel.taskVersionId} />;
   return <Suggestions />;
 }
 
 function Suggestions() {
-  const { panel, setPanelPatch, space, toast } = useSpace();
+  const { panel, setPanelPatch, space, toast, readOnly } = useSpace();
   const [gen, setGen] = useState(false);
   const generate = async () => {
     setGen(true);
@@ -62,7 +63,7 @@ function Suggestions() {
           {s.picks.length === 0 && <div className="empty">暂时没有合适的题目。</div>}
           {panel.conceptId && (
             <div className="row" style={{ marginBottom: 8 }}>
-              <button className="btn btn-ghost btn-sm" disabled={gen || space.llm.mode !== "live"} onClick={generate}>{gen ? "正在生成…" : "让星灯针对这个知识点生成一道新变式"}</button>
+              <button className="btn btn-ghost btn-sm" disabled={readOnly || gen || space.llm.mode !== "live"} onClick={generate}>{gen ? "正在生成…" : "让星灯针对这个知识点生成一道新变式"}</button>
               {space.llm.mode !== "live" && <span className="small muted">需要真实模式；演示模式只从题库选题</span>}
             </div>
           )}
@@ -71,9 +72,9 @@ function Suggestions() {
               <div className="row"><b className="grow">{p.title}</b><span className="chip">{KIND[p.kind]}</span>{p.isVariant && <span className="chip rose">变式</span>}{p.attempted && <span className="chip">做过</span>}</div>
               <div className="small" style={{ margin: "4px 0" }}>{p.conceptNames.join("、")} · {p.reason}</div>
               <div className="row">
-                <button className="btn btn-primary btn-sm" onClick={() => start(p.taskVersionId, p.suggestedMode)}>{MODE[p.suggestedMode]?.label}开始</button>
-                {p.suggestedMode !== "guided" && <button className="btn btn-ghost btn-sm" onClick={() => start(p.taskVersionId, "guided")}>先用引导模式</button>}
-                {p.suggestedMode === "guided" && <button className="btn btn-ghost btn-sm" onClick={() => start(p.taskVersionId, "independent")}>直接独立作答</button>}
+                <button className="btn btn-primary btn-sm" onClick={() => start(p.taskVersionId, p.suggestedMode)}>{readOnly ? "查看题目" : `${MODE[p.suggestedMode]?.label}开始`}</button>
+                {!readOnly && p.suggestedMode !== "guided" && <button className="btn btn-ghost btn-sm" onClick={() => start(p.taskVersionId, "guided")}>先用引导模式</button>}
+                {!readOnly && p.suggestedMode === "guided" && <button className="btn btn-ghost btn-sm" onClick={() => start(p.taskVersionId, "independent")}>直接独立作答</button>}
               </div>
             </div>
           ))}
@@ -96,8 +97,8 @@ function Suggestions() {
   );
 }
 
-function Attempt({ id }: { id: string }) {
-  const { setPanelPatch, onGrowth, toast } = useSpace();
+function Attempt({ id, taskVersionId }: { id?: string; taskVersionId?: string }) {
+  const { setPanelPatch, onGrowth, toast, readOnly } = useSpace();
   const [v, setV] = useState<any>(null);
   const [answer, setAnswer] = useState("");
   const [hints, setHints] = useState<{ ord: number; content: string }[]>([]);
@@ -109,16 +110,17 @@ function Attempt({ id }: { id: string }) {
   const key = useRef(newKey("submit")); // 同一次提交（含网络重试）复用同一个幂等键
 
   useEffect(() => {
-    api<any>(`/api/attempts/${id}`).then((x) => {
-      setV(x); setHints(x.hintsShown); if (x.attempt.answer) setAnswer(x.attempt.answer);
+    api<any>(id ? `/api/attempts/${id}` : `/api/practice/tasks/${taskVersionId}`).then((x) => {
+      setV(x); setHints(x.hintsShown ?? []); if (x.attempt?.answer) setAnswer(x.attempt.answer);
       if (x.evaluation) setResult({ evaluation: x.evaluation, evidence: [], growth: [], idempotentReplay: true });
     }).catch((e) => setErr(e.message));
-  }, [id]);
+  }, [id, taskVersionId]);
 
   if (err && !v) return <div className="panel-body"><p className="err">{err}</p></div>;
   if (!v) return <div className="panel-body"><p className="muted">加载中…</p></div>;
   const spec = v.task.spec;
-  const done = v.attempt.status === "evaluated" || !!result;
+  const done = readOnly || v.attempt?.status === "evaluated" || !!result;
+  const visitorDraft = readOnly && !id;
 
   const hint = async () => {
     try { const h = await api<any>(`/api/attempts/${id}/hint`, { method: "POST" }); setHints((x) => [...x, h]); }
@@ -153,13 +155,13 @@ function Attempt({ id }: { id: string }) {
   /* 题目信息（SQL 题放左栏，其它题型照旧单栏） */
   const brief = (
     <>
-      <button className="btn btn-quiet btn-sm" onClick={() => setPanelPatch({ attemptId: null })}>‹ 选题</button>
+      <button className="btn btn-quiet btn-sm" onClick={() => setPanelPatch({ attemptId: null, taskVersionId: null })}>‹ 选题</button>
       <div className="row" style={{ margin: "8px 0" }}>
         <h3 className="grow pr-title" style={{ margin: 0 }}>{v.task.title}</h3>
         <span className="chip">{KIND[v.task.kind]}</span>{v.task.isVariant && <span className="chip rose">变式</span>}<span className="chip">v{v.task.versionNo}</span>
       </div>
       <div className="small muted">{v.concepts.map((c: any) => c.name).join("、")}{v.task.source === "ai_generated" ? " · AI 生成题目" : ""}</div>
-      <p className="note" style={{ marginTop: 8 }}><b>{MODE[v.attempt.mode]?.label}</b>：{MODE[v.attempt.mode]?.tip}{v.attempt.mode === "independent" && usedHint ? " 你已使用提示，本次将记为引导练习。" : ""}</p>
+      {v.attempt && <p className="note" style={{ marginTop: 8 }}><b>{MODE[v.attempt.mode]?.label}</b>：{MODE[v.attempt.mode]?.tip}{v.attempt.mode === "independent" && usedHint ? " 你已使用提示，本次将记为引导练习。" : ""}</p>}
       <div className="task-prompt card"><Markdown text={v.task.prompt} /></div>
       {v.task.datasetDoc && (
         <details className="pr-schema-box" open>
@@ -192,7 +194,7 @@ function Attempt({ id }: { id: string }) {
         </div>
       )}
       <div className="row" style={{ marginTop: 8 }}>
-        <button className="btn btn-primary btn-sm" onClick={() => setPanelPatch({ attemptId: null })}>再练一道</button>
+        <button className="btn btn-primary btn-sm" onClick={() => setPanelPatch({ attemptId: null, taskVersionId: null })}>{readOnly ? "返回题目列表" : "再练一道"}</button>
       </div>
     </div>
   );
@@ -207,14 +209,16 @@ function Attempt({ id }: { id: string }) {
             <div className="pr-editor-card">
               <div className="pr-toolbar">
                 <span className="pr-dots" aria-hidden="true"><i /><i /><i /></span>
-                <span className="pr-tool-title">answer.sql</span>
-                <span className="pr-db"><b aria-hidden="true">●</b> {v.task.datasetKey ?? "sandbox"} · 只读沙箱</span>
+                <span className="pr-tool-title">{visitorDraft ? "scratch.sql" : "answer.sql"}</span>
+                <span className="pr-db"><b aria-hidden="true">●</b> {visitorDraft ? "本页试写" : `${v.task.datasetKey ?? "sandbox"} · 只读沙箱`}</span>
                 <span className="grow" />
-                {!done && <button type="button" className="pr-tool-btn" disabled={!answer.trim()} onClick={() => setAnswer(formatSql(answer))} title="关键字大写、每个子句一行（不改变查询含义）">格式化</button>}
+                {(!done || visitorDraft) && <button type="button" className="pr-tool-btn" disabled={!answer.trim()} onClick={() => setAnswer(formatSql(answer))} title="关键字大写、每个子句一行（不改变查询含义）">格式化</button>}
               </div>
-              <SqlEditor value={answer} onChange={setAnswer} readOnly={done} minLines={14}
+              <SqlEditor value={answer} onChange={setAnswer} readOnly={done && !visitorDraft} minLines={14}
+                label={visitorDraft ? "试写 SQL" : "SQL 答案"}
                 onRun={() => { if (answer.trim() && !done) run(); }} onSubmit={() => { if (canSubmit) submit(); }} />
             </div>
+            {visitorDraft && <p className="small muted">可以试写并格式化 SQL。草稿只在本页显示，离开题目后清空。</p>}
             {!done && (
               <div className="pr-actions">
                 <button className="btn btn-primary" disabled={!canSubmit} onClick={submit}>{busy ? "评价中…" : "提交"}</button>
@@ -246,6 +250,9 @@ function Attempt({ id }: { id: string }) {
   return (
     <div className="panel-body">
       {brief}
+      {readOnly && spec.type === "choice" && <div className="stack" aria-label="题目选项">
+        {spec.options.map((o: { key: string; text: string }) => <div className="option" key={o.key}><span><b>{o.key}.</b> {o.text}</span></div>)}
+      </div>}
       {!done && (
         <div className="stack" style={{ marginTop: 10 }}>
           {spec.type === "choice" && (

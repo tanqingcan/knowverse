@@ -67,7 +67,7 @@ function ConceptPassages() {
 }
 
 function MaterialList() {
-  const { open, space } = useSpace();
+  const { open, space, readOnly } = useSpace();
   const [list, setList] = useState<any[] | null>(null);
   const [up, setUp] = useState({ title: "", subjectId: space.subjects[0]?.id ?? "", kind: "notes", materialId: "" });
   const [busy, setBusy] = useState(false);
@@ -117,7 +117,8 @@ function MaterialList() {
       <ConceptPassages />
       <div className="section">
         <h3>上传资料</h3>
-        <form className="card stack" onSubmit={upload}>
+        <form onSubmit={upload}>
+          <fieldset className="card stack" disabled={readOnly}>
           <input ref={fileRef} type="file" className="input" accept=".txt,.md,.markdown,.pdf,.pptx,.docx,.xlsx,.png,.jpg"
             disabled={busy} multiple={!up.materialId} required aria-label="选择文件" onChange={e => setFileCount(e.target.files?.length ?? 0)} />
           <div className="row">
@@ -142,6 +143,7 @@ function MaterialList() {
           <div aria-live="polite">
             {results.map((row, i) => <p key={i} className={row.ok ? "note" : "err"}><b>{row.name}</b> · {row.message}</p>)}
           </div>
+          </fieldset>
         </form>
       </div>
       <div className="section">
@@ -164,7 +166,7 @@ function MaterialList() {
 }
 
 function MaterialDetail({ id, versionNo, chunkId, onBack }: { id: string; versionNo?: number; chunkId?: string; onBack: () => void }) {
-  const { onGrowth, toast, space } = useSpace();
+  const { onGrowth, toast, space, readOnly } = useSpace();
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [v, setV] = useState<number | undefined>(versionNo);
@@ -231,8 +233,8 @@ function MaterialDetail({ id, versionNo, chunkId, onBack }: { id: string; versio
           {d.concepts.map((c: any) => (
             <div key={c.id} className="row" style={{ marginBottom: 4 }}>
               <span className={`chip ${c.status === "confirmed" ? "sage" : c.status === "rejected" ? "" : "gold"}`}>{c.status === "candidate" ? "候选 · " : c.status === "rejected" ? "已排除 · " : ""}{c.name} · 命中 {c.hitCount}</span>
-              {!d.material.isPublic && c.status === "candidate" && <><button className="btn btn-quiet btn-sm" onClick={() => setConcept(c.id, "confirmed")}>确认</button><button className="btn btn-quiet btn-sm" onClick={() => setConcept(c.id, "rejected")}>排除</button></>}
-              {c.status === "confirmed" && planted.has(c.id) && <button className="btn btn-quiet btn-sm" onClick={() => read(c.id)} title="记为“阅读资料”证据">我读过这部分</button>}
+              {!readOnly && !d.material.isPublic && c.status === "candidate" && <><button className="btn btn-quiet btn-sm" onClick={() => setConcept(c.id, "confirmed")}>确认</button><button className="btn btn-quiet btn-sm" onClick={() => setConcept(c.id, "rejected")}>排除</button></>}
+              {c.status === "confirmed" && planted.has(c.id) && <button className="btn btn-quiet btn-sm" disabled={readOnly} onClick={() => read(c.id)} title="记为“阅读资料”证据">我读过这部分</button>}
             </div>
           ))}
         </div>
@@ -249,8 +251,8 @@ function MaterialDetail({ id, versionNo, chunkId, onBack }: { id: string; versio
                 <span className={link.status === "confirmed" ? "chip sage" : "chip"} title={link.matchedTerm ? `目录匹配 ${link.matchedTerm}` : "用户添加"}>
                   {link.name} · {link.status === "confirmed" ? "已确认" : link.status === "rejected" ? "已排除" : "候选"}
                 </span>
-                {!d.material.isPublic && link.status !== "confirmed" && <button className="btn btn-quiet btn-sm" onClick={() => reviewChunk(c.id, link.id, "confirmed")}>确认片段标签</button>}
-                {!d.material.isPublic && link.status !== "rejected" && <button className="btn btn-quiet btn-sm" onClick={() => reviewChunk(c.id, link.id, "rejected")}>排除片段标签</button>}
+                {!readOnly && !d.material.isPublic && link.status !== "confirmed" && <button className="btn btn-quiet btn-sm" onClick={() => reviewChunk(c.id, link.id, "confirmed")}>确认片段标签</button>}
+                {!readOnly && !d.material.isPublic && link.status !== "rejected" && <button className="btn btn-quiet btn-sm" onClick={() => reviewChunk(c.id, link.id, "rejected")}>排除片段标签</button>}
               </div>)}
               {!d.material.isPublic && catalog.length > 0 && (tagChunkId === c.id ?
                 <select className="select" aria-label="添加片段知识点" value="" onChange={e => {
@@ -259,7 +261,7 @@ function MaterialDetail({ id, versionNo, chunkId, onBack }: { id: string; versio
                   <option value="">选择同学科知识点</option>
                   {catalog.filter(k => !(c.conceptLinks as ChunkLink[]).some(link => link.id === k.id)).map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
                 </select> :
-                <button className="btn btn-quiet btn-sm" onClick={() => setTagChunkId(c.id)}>添加片段知识点</button>)}
+                <button className="btn btn-quiet btn-sm" disabled={readOnly} onClick={() => setTagChunkId(c.id)}>添加片段知识点</button>)}
             </div>
           </div>
         ))}

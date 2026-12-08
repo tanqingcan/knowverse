@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { open, parseBody } from "@/server/http";
 import { createSession } from "@/server/auth";
+import { classroomEnabled } from "@/server/classroom-config";
 import { q1 } from "@/db";
 import { AppError } from "@/server/errors";
 /** 进入预置演示账号（界面会显示“演示账号”标记） */
 export const POST = open(async (req) => {
+  if (classroomEnabled()) throw new AppError("use_classroom", "请使用课堂体验邀请链接", 403);
   const b = await parseBody(req, z.object({ account: z.enum(["demo", "fresh"]).default("demo") }));
   if (b.account === "fresh") {
     // 新旅人：每次创建一个全新的演示用户，用于展示开场流程

@@ -1206,6 +1206,7 @@ export function GardenWorld(props: WorldProps) {
   // 课堂演示流畅模式：可由启动器或 URL 参数启用。
   const [lite] = useState(() => {
     if (typeof window === "undefined") return false;
+    if (props.readOnly && window.matchMedia("(pointer: coarse)").matches) return true;
     if (new URLSearchParams(window.location.search).has("lite")) return true;
     try {
       return window.localStorage.getItem("kv-demo-lite") === "1";
@@ -1452,7 +1453,7 @@ export function GardenWorld(props: WorldProps) {
       {props.mode === "garden" && !props.readOnly && (
         <button className="view-reset" type="button" onClick={resetView} aria-label="回到默认视角">⟲ 视角</button>
       )}
-      {props.mode === "garden" && !props.readOnly && (
+      {props.mode === "garden" && (
         <div className="view-zoom" role="group" aria-label="缩放">
           <button type="button" onClick={() => applyZoom(zoom.current - 0.1)} aria-label="放大（慢速档 0.1）" title="放大 0.1">＋</button>
           <button type="button" onClick={() => applyZoom(zoom.current + 0.1)} aria-label="缩小（慢速档 0.1）" title="缩小 0.1">－</button>

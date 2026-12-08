@@ -26,6 +26,7 @@ import { GuideOrb } from "@/components/art/Props";
 import type { Celebration, Hotspot } from "@/components/world/GardenWorld";
 import { layoutBeds, type WorldPlant } from "@/components/world/bedLayout";
 import type { Pose } from "@/components/world/Characters3D";
+import { useWebGL } from "@/components/world/useWebGL";
 import { STAGE_NAME, type StageKey } from "@/lib/flora";
 import { Ctx, type GrowthEvent, type PanelKey, type PanelState, type Space } from "./context";
 import { useDialog, useEscapeClose } from "./useDialog";
@@ -64,12 +65,12 @@ const BOOK_TITLES: Record<SectionKey, [string, string]> = {
   grow: ["成长手记", "走过的每一步，都算数。"],
   review: ["回忆小径", "你问过的问题，都留在这条小径上。"],
   materials: ["资料温室", "把读过的每一页，种成知识。"],
-  together: ["共学星系", "在别人的星球上，看见新的光。"],
+  together: ["班级星系", "查看同学分享的学习阶段和成果"],
 };
 const FOCUS_PANELS: PanelKey[] = ["chat", "practice", "cards", "history", "timeline", "materials", "galaxy", "memory", "plan", "report"];
 const TITLES: Record<PanelKey, string> = {
   chat: "与星灯对话", history: "历史问答", dossier: "植物档案", materials: "资料温室", practice: "练习",
-  timeline: "成长时间轴", cards: "学习卡", galaxy: "共学星系", memory: "记忆", plan: "学习路线", report: "学习周报", settings: "设置",
+  timeline: "成长时间轴", cards: "学习卡", galaxy: "班级星系", memory: "记忆", plan: "学习路线", report: "学习周报", settings: "设置",
 };
 const sectionOf = (p: PanelKey | null): SectionKey => SECTIONS.find((s) => s.panels.includes(p))?.key ?? "garden";
 
@@ -77,7 +78,7 @@ function readUrl(): PanelState {
   if (typeof window === "undefined") return { panel: null };
   const s = new URLSearchParams(window.location.search);
   return {
-    panel: (s.get("p") as PanelKey) || null, conversationId: s.get("c"), messageId: s.get("m"), plantId: s.get("plant"),
+    panel: (s.get("p") as PanelKey) || null, classId: s.get("class"), conversationId: s.get("c"), messageId: s.get("m"), plantId: s.get("plant"),
     materialId: s.get("mat"), versionNo: s.get("v") ? Number(s.get("v")) : null, chunkId: s.get("chunk"),
     attemptId: s.get("a"), taskVersionId: s.get("tv"), mode: s.get("mode"), conceptId: s.get("k"), draft: s.get("draft"),
   };
@@ -85,24 +86,12 @@ function readUrl(): PanelState {
 function writeUrl(p: PanelState) {
   const s = new URLSearchParams();
   if (p.panel) s.set("p", p.panel);
-  const map: [keyof PanelState, string][] = [["conversationId", "c"], ["messageId", "m"], ["plantId", "plant"], ["materialId", "mat"], ["versionNo", "v"], ["chunkId", "chunk"], ["attemptId", "a"], ["taskVersionId", "tv"], ["mode", "mode"], ["conceptId", "k"]];
+  const map: [keyof PanelState, string][] = [["classId", "class"], ["conversationId", "c"], ["messageId", "m"], ["plantId", "plant"], ["materialId", "mat"], ["versionNo", "v"], ["chunkId", "chunk"], ["attemptId", "a"], ["taskVersionId", "tv"], ["mode", "mode"], ["conceptId", "k"]];
   for (const [k, q] of map) if (p[k] != null && p[k] !== "") s.set(q, String(p[k]));
   const qs = s.toString();
   window.history.replaceState(null, "", qs ? `/space?${qs}` : "/space");
 }
 
-function useWebGL(mode?: Space["user"]["renderMode"]) {
-  const [supportedMode, setSupportedMode] = useState<string | null>(null);
-  useEffect(() => {
-    if (!mode || mode === "2d") return;
-    try {
-      const gl = document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: mode === "auto" });
-      setSupportedMode(gl ? mode : null);
-      gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    } catch { setSupportedMode(null); }
-  }, [mode]);
-  return !!mode && supportedMode === mode;
-}
 function useNarrow() {
   const [n, setN] = useState(false);
   useEffect(() => { const m = window.matchMedia("(max-width: 860px)"); const f = () => setN(m.matches); f(); m.addEventListener("change", f); return () => m.removeEventListener("change", f); }, []);
@@ -111,7 +100,7 @@ function useNarrow() {
 
 type GrowthCard = { plantId: string; name: string; from: StageKey; to: StageKey; reason: string; line: string | null } | null;
 
-export function SpaceApp() {
+export function SpaceApp({ readOnly = false }: { readOnly?: boolean }) {
   const router = useRouter();
   const [space, setSpace] = useState<Space | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -276,7 +265,7 @@ export function SpaceApp() {
       setTerrainWater(typeof l.water === "number" ? l.water : null);
       // H03：初始模板只负责「首次创建」。之后用户草稿（即使还没保存）优先于模板，
       // 刷新不会把搬走的建筑弹回原位；服务端一旦有建筑实例即以其为权威。
-      const local = loadDecor();
+      const local = readOnly ? [] : loadDecor();
       const localHasBuildings = local.some((d) => isBuildingKind(d.kind));
       if (l.revision === 0) {
         // 从未保存过：本地已有建筑草稿就沿用；否则套**当前星球的默认格局**
@@ -512,7 +501,7 @@ export function SpaceApp() {
   }, [creativeOpen, placingKind, moveId, selectedDecorId, libOpen, diyTarget,bedSel]);
   useEffect(() => { if (!introPlaying) return; const t = setTimeout(() => setIntroPlaying(false), 4500); return () => clearTimeout(t); }, [introPlaying]);
   const lastConv = useRef<string | null>(null);
-  useEffect(() => { if (panel.panel === "chat" && panel.conversationId) lastConv.current = panel.conversationId; }, [panel]);
+  useEffect(() => { if (panel.panel === "chat") lastConv.current = panel.conversationId ?? null; }, [panel]);
 
   const toast = useCallback((msg: string, kind: "info" | "error" = "info") => {
     const id = ++tid.current;
@@ -651,7 +640,10 @@ export function SpaceApp() {
   if (!space) return <main className="intro"><div className="intro-copy"><GuideOrb size={56} thinking /><p className="muted">正在靠近你的星球…</p></div></main>;
 
   const showIntro = introPlaying && use3d;
-  const ctx = { space, reload, open, panel, setPanelPatch, onGrowth, toast, reduced, wide, setWide, replay, replaying: !!override, setBusy };
+  const ctx = { space, readOnly, reload, open, panel, setPanelPatch, onGrowth, toast, reduced, wide, setWide, replay, replaying: !!override, setBusy,
+    setViewPreferences: (value: Partial<Pick<Space["user"], "renderMode" | "reducedMotion">>) =>
+      setSpace(current => current ? { ...current, user: { ...current.user, ...value } } : current),
+  };
   const waterPlacement = decorStore.decor.find(d=>d.id==="landscape-pond");
   const natal = space.plants.find((p) => p.isNatal);
   const section = sectionOf(panel.panel === "settings" ? null : panel.panel);
@@ -681,7 +673,7 @@ export function SpaceApp() {
       <div className={`app ${focus ? "is-focus" : "is-garden"} ${reduced ? "reduced-motion" : ""} ${showIntro ? "is-intro" : ""} ${creativeOpen ? "is-creating" : ""}`}>
         <Sky tint={env.sky} />
         {/* 绘本风：星球两侧的手绘云海（取自开场插画，左右各一份，星球挡住中间） */}
-        {!!bedMoves.__fourzones && !creativeOpen && !focus && <ZonePanel onClose={()=>setZonePanelKey(0)} openKey={zonePanelKey} zone={zoneView} onZone={setZoneView} plants={space.plants} onSelect={id=>open({panel:"dossier",plantId:id})} onEntries={setZoneEntries} />}
+        {!!bedMoves.__fourzones && !creativeOpen && !focus && <ZonePanel readOnly={readOnly} onClose={()=>setZonePanelKey(0)} openKey={zonePanelKey} zone={zoneView} onZone={setZoneView} plants={space.plants} onSelect={id=>open({panel:"dossier",plantId:id})} onEntries={setZoneEntries} />}
 
         {/* 花园场景：同一个画布在两种模式间改变大小，不重新加载 */}
         <section className="world-wrap" aria-label={`${space.planet?.name ?? "我的星球"}：${space.plants.length} 株植物`}>
@@ -820,7 +812,7 @@ export function SpaceApp() {
             ))}
           </nav>
           <div className="nav-right">
-            <ModeNotice space={space} />
+            <ModeNotice space={space} readOnly={readOnly} />
             <button className="btn btn-quiet btn-icon" aria-label="设置" title="设置" onClick={() => open({ panel: "settings" })}><GearIcon /></button>
             <button className="btn btn-quiet btn-sm desktop-only" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); router.replace("/"); router.refresh(); }}>离开</button>
           </div>
@@ -1055,16 +1047,16 @@ export function SpaceApp() {
 }
 
 /** 演示 / 真实模式提示：默认是一个小标签，点开显示说明 */
-function ModeNotice({ space }: { space: Space }) {
+function ModeNotice({ space, readOnly }: { space: Space; readOnly: boolean }) {
   const [open, setOpen] = useState(false);
-  const label = space.llm.mode === "demo" ? "演示模式" : space.llm.configured ? "真实模式" : "真实模式未配置";
+  const label = readOnly ? "游客 · 只读" : space.llm.mode === "demo" ? "演示模式" : space.llm.configured ? "真实模式" : "真实模式未配置";
   const cls = space.llm.mode === "demo" ? "demo" : space.llm.configured ? "live" : "bad";
   return (
     <div className="mode-notice">
-      <button className={`mode-pill ${cls}`} aria-expanded={open} onClick={() => setOpen(!open)}><span className="dot" />{label}{space.user.isDemo ? " · 演示账号" : ""}</button>
+      <button className={`mode-pill ${cls}`} aria-expanded={open} onClick={() => setOpen(!open)}><span className="dot" />{label}{!readOnly && space.user.isDemo ? " · 演示账号" : ""}</button>
       {open && (
         <div className="mode-pop paper" role="note">
-          <p>{space.llm.note}</p>
+          <p>{readOnly ? "可浏览演示星球与已有学习记录，课堂体验期间数据只读。" : space.llm.note}</p>
           {space.llm.mode === "live" && space.llm.model && <p className="small muted">模型：{space.llm.model}{space.llm.provider ? ` · ${space.llm.provider}` : ""}</p>}
           {space.user.isDemo && <p className="small muted">演示账号：预置的历史记录都标注了“预置”。</p>}
         </div>
@@ -1075,7 +1067,7 @@ function ModeNotice({ space }: { space: Space }) {
 
 /** 花园模式的界面层：今日建议、场景入口、工具栏、收起的时间轴 */
 function GardenHUD({ narrow, dragged, onRecenter, onLocateBed, selectedPlant, replayLabel, hidden, creativeOpen, onToggleCreative }: { narrow: boolean; dragged: boolean; onRecenter: () => void; onLocateBed: (x: number, z: number) => void; selectedPlant: string | null; replayLabel: string | null; hidden: boolean; creativeOpen: boolean; onToggleCreative: () => void }) {
-  const { space, open } = React.useContext(Ctx)!;
+  const { space, open, readOnly } = React.useContext(Ctx)!;
   const [bedsOpen, setBedsOpen] = useState(false);
   const [bedQuery, setBedQuery] = useState("");
   const [sugOpen, setSugOpen] = useState(true);
@@ -1124,7 +1116,7 @@ function GardenHUD({ narrow, dragged, onRecenter, onLocateBed, selectedPlant, re
           <div className="tool-wrap">
             <button className="tool" aria-expanded={bedsOpen} aria-haspopup="true" onClick={() => setBedsOpen(!bedsOpen)}><SceneIcon k="bed" /><span>花圃<em>{space.plants.length} 株</em></span></button>
           </div>
-          <button className={`tool ${creativeOpen ? "tool-active" : ""}`} aria-pressed={creativeOpen} onClick={onToggleCreative}><SceneIcon k="greenhouse" /><span>创造<em>布置</em></span></button>
+          <button className={`tool ${creativeOpen ? "tool-active" : ""}`} aria-pressed={creativeOpen} disabled={readOnly} onClick={onToggleCreative}><SceneIcon k="greenhouse" /><span>创造<em>布置</em></span></button>
           {dragged && <button className="tool tool-plain" onClick={onRecenter}>回到花园视角</button>}
         </div>
         {bedsOpen && (

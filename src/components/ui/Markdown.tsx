@@ -18,10 +18,10 @@ function inline(text: string, h: Handlers, keyBase: string): React.ReactNode[] {
     else if (m[2]) out.push(<strong key={k}>{m[2].slice(2, -2)}</strong>);
     else if (m[3]) {
       const ref = m[3].slice(1, -1);
-      out.push(<button key={k} type="button" className="ref" onClick={() => h.onRef?.(ref)} title={`查看${ref}的原文`}>{ref}</button>);
+      out.push(h.onRef ? <button key={k} type="button" className="ref" onClick={() => h.onRef?.(ref)} title={`查看${ref}的原文`}>{ref}</button> : <span key={k}>[{ref}]</span>);
     } else if (m[4]) {
       const label = m[5], href = m[6];
-      if (href.startsWith("kv://")) out.push(<button key={k} type="button" className="kvlink" onClick={() => h.onKvLink?.(href)}>{label}</button>);
+      if (href.startsWith("kv://")) out.push(h.onKvLink ? <button key={k} type="button" className="kvlink" onClick={() => h.onKvLink?.(href)}>{label}</button> : <span key={k}>{label}</span>);
       else out.push(<a key={k} href={href} target="_blank" rel="noreferrer noopener">{label}</a>);
     }
     last = m.index + m[0].length;

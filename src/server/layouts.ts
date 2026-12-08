@@ -30,7 +30,7 @@ function num(v: unknown, min: number, max: number, what: string): number {
   return n;
 }
 
-async function findPlanet(user: CurrentUser): Promise<string> {
+async function findPlanet(user: Pick<CurrentUser, "id">): Promise<string> {
   const p = await q1(`SELECT id FROM planets WHERE user_id = $1`, [user.id]);
   if (!p) throw notFound("星球");
   return p.id as string;
@@ -66,7 +66,7 @@ function cleanBedMoves(input: unknown): BedMoves {
   return out;
 }
 
-export async function saveDraft(user: CurrentUser, baseRevision: number, items: LayoutItemInput[], bedMoves?: unknown, terrain?: unknown, water?: unknown) {
+export async function saveDraft(user: Pick<CurrentUser, "id">, baseRevision: number, items: LayoutItemInput[], bedMoves?: unknown, terrain?: unknown, water?: unknown) {
   const planetId = await findPlanet(user);
   if (!Array.isArray(items)) throw new AppError("bad_layout", "items 必须是数组", 400);
   if (items.length > MAX_ITEMS) throw new AppError("too_many", `对象太多（上限 ${MAX_ITEMS}）`, 400);
@@ -112,7 +112,7 @@ export async function saveDraft(user: CurrentUser, baseRevision: number, items: 
   });
 }
 
-export async function publishLayout(user: CurrentUser, baseRevision: number) {
+export async function publishLayout(user: Pick<CurrentUser, "id">, baseRevision: number) {
   const planetId = await findPlanet(user);
   return withTx(async (c) => {
     const r = await c.query(`SELECT id, revision, bed_moves, terrain, water FROM planet_layouts WHERE planet_id = $1 FOR UPDATE`, [planetId]);

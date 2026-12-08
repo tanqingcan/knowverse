@@ -128,20 +128,27 @@ export async function startAttempt(userId: string, taskVersionId: string, mode: 
   return attemptView(userId, a!.id);
 }
 
+export async function taskPreview(userId: string, taskVersionId: string) {
+  const tv = await loadTaskVersion(taskVersionId, userId);
+  const concepts = await q(`SELECT k.id, k.name FROM task_concepts tc JOIN concepts k ON k.id = tc.concept_id WHERE tc.task_id = $1`, [tv.taskId]);
+  return {
+    task: { id: tv.id, taskId: tv.taskId, title: tv.title, kind: tv.kind, prompt: tv.prompt, versionNo: tv.versionNo, isVariant: tv.isVariant,
+      source: tv.source, spec: publicSpec(tv.answerSpec), datasetKey: tv.datasetKey, datasetDoc: tv.datasetKey ? DATASET_DOC[tv.datasetKey] : null },
+    concepts,
+  };
+}
+
 export async function attemptView(userId: string, attemptId: string) {
   const a = await q1(`SELECT id, task_version_id AS "taskVersionId", mode, status, answer, started_at AS "startedAt", submitted_at AS "submittedAt"
                       FROM attempts WHERE id = $1 AND user_id = $2`, [attemptId, userId]);
   if (!a) throw notFound("作答");
-  const tv = await loadTaskVersion(a.taskVersionId, userId);
+  const preview = await taskPreview(userId, a.taskVersionId);
   const hints = await q(`SELECT h.ord, h.content FROM hint_events he JOIN task_hints h ON h.id = he.hint_id WHERE he.attempt_id = $1 ORDER BY h.ord`, [attemptId]);
-  const hintTotal = (await q1(`SELECT count(*)::int AS n FROM task_hints WHERE task_version_id = $1`, [tv.id]))!.n;
-  const concepts = await q(`SELECT k.id, k.name FROM task_concepts tc JOIN concepts k ON k.id = tc.concept_id WHERE tc.task_id = $1`, [tv.taskId]);
+  const hintTotal = (await q1(`SELECT count(*)::int AS n FROM task_hints WHERE task_version_id = $1`, [a.taskVersionId]))!.n;
   const evaluation = a.status === "evaluated" ? await q1(`SELECT verdict, score, feedback, rubric, uncertainty, evaluator FROM evaluations WHERE attempt_id = $1`, [attemptId]) : null;
   return {
     attempt: a,
-    task: { id: tv.id, taskId: tv.taskId, title: tv.title, kind: tv.kind, prompt: tv.prompt, versionNo: tv.versionNo, isVariant: tv.isVariant,
-      source: tv.source, spec: publicSpec(tv.answerSpec), datasetKey: tv.datasetKey, datasetDoc: tv.datasetKey ? DATASET_DOC[tv.datasetKey] : null },
-    concepts, hintsShown: hints, hintTotal, evaluation,
+    ...preview, hintsShown: hints, hintTotal, evaluation,
   };
 }
 

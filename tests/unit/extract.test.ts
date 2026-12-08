@@ -35,6 +35,14 @@ describe('C2 资料流水线',()=>{
   expect(r.chunks[1].content).toContain('# 注释');
   expect(r.chunks.at(-1)?.heading).toBe('连接 > 内连接');
  });
+ it('原文提取稿保留原幻灯片编号，纯图页不生成文字片段',async()=>{
+  const input=Buffer.from('# 数据库设计.pptx\r\n\r\n## 幻灯片 1\r\n\r\n关系模式\r\n\r\n## 幻灯片 2\r\n\r\n## 幻灯片 3\r\n\r\n候选码');
+  const parsed=await extractContent('md',input);
+  expect(parsed.pageCount).toBe(3);
+  expect(parsed.chunks.map(c=>[c.pageNo,c.content])).toEqual([[1,'关系模式'],[3,'候选码']]);
+  expect((await extractContent('md',Buffer.from('# 个人阅读笔记\n\n## 幻灯片 1\n\n候选码'))).chunks[0].pageNo).toBeNull();
+  expect((await extractContent('md',Buffer.from('# 个人课件.pptx\n\n## 幻灯片 5\n\n候选码'))).chunks[0].pageNo).toBeNull();
+ });
  it('TXT 段号可定位，长段不跨段重叠',async()=>{
   const r=await extractContent('txt',Buffer.from('首段\n\n'+'正文'.repeat(800)+'\n\n末段'));
   expect(r.chunks[0].paragraphNo).toBe(1);

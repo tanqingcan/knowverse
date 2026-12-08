@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { q, q1 } from "@/db";
+import { classroomEnabled } from "./classroom-config";
 import { AppError } from "./errors";
 
 export const SESSION_COOKIE = "kv_session";
@@ -86,7 +87,11 @@ export async function registerUser(handle: string, displayName: string, password
 }
 
 export async function loginUser(handle: string, password: string) {
-  const row = await q1<{ id: string; password_hash: string }>("SELECT id, password_hash FROM users WHERE handle = $1", [handle.trim().toLowerCase()]);
-  if (!row || !verifyPassword(password, row.password_hash)) throw new AppError("bad_credentials", "登录名或密码不正确", 401);
+  const row = await q1<{ id: string; password_hash: string; is_demo: boolean }>(
+    "SELECT id, password_hash, is_demo FROM users WHERE handle = $1", [handle.trim().toLowerCase()],
+  );
+  if (!row || (row.is_demo && classroomEnabled()) || !verifyPassword(password, row.password_hash)) {
+    throw new AppError("bad_credentials", "登录名或密码不正确", 401);
+  }
   return row.id;
 }

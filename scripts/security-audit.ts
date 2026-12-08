@@ -9,7 +9,7 @@ import { q } from "@/db";
  * 安全自查（防御方视角）
  *
  * 检查项：
- *   1. 运行时角色：不是超级用户、不能绕过 RLS
+ *   1. 实际用应用角色连接，检查角色权限和关键表上的 RLS
  *   2. 行级安全：带 user_id 的表都启用策略（或已登记例外）
  *   3. 沙箱隔离：只读角色无法连接业务库
  *   4. 口令存储：全部是 scrypt 哈希，没有明文
@@ -37,14 +37,33 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 async function main() {
-  // 1) 角色
-  const role = decodeURIComponent(new URL(process.env.APP_DATABASE_URL ?? process.env.DATABASE_URL!).username);
-  const r = await q<{ rolsuper: boolean; rolbypassrls: boolean }>(
-    `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`, [role]);
+  const bizDb = decodeURIComponent(new URL(process.env.DATABASE_URL!).pathname.slice(1));
+  // 1) 非超级用户表所有者也可能绕过 RLS，直接以应用身份核对。
+  const appUrl = process.env.APP_DATABASE_URL;
+  let appOk = false;
+  let appDetail = "缺少 APP_DATABASE_URL";
+  if (appUrl) {
+    const app = new Client({ connectionString: appUrl });
+    try {
+      await app.connect();
+      const { rows: [actual] } = await app.query<{ database: string; limited: boolean; ddl: boolean; rls: boolean }>(`
+        SELECT current_database() AS database, NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole) AS limited,
+          has_schema_privilege('public', 'CREATE') AS ddl,
+          row_security_active('public.messages')
+            AND row_security_active('public.memories')
+            AND row_security_active('public.material_chunks') AS rls
+        FROM pg_roles WHERE rolname = current_user`);
+      appOk = actual.database === bizDb && actual.limited && !actual.ddl && actual.rls;
+      appDetail = `连接业务库=${actual.database === bizDb}，受限角色=${actual.limited}，可创建表=${actual.ddl}，关键表 RLS 生效=${actual.rls}`;
+    } catch (e: any) {
+      appDetail = `应用连接检查失败（${e.code ?? "无错误码"}）`;
+    } finally {
+      await app.end().catch(() => {});
+    }
+  }
   results.push({
-    id: "S1", title: `运行时角色 ${role} 不能绕过权限`,
-    ok: r[0]?.rolsuper === false && r[0]?.rolbypassrls === false,
-    detail: r[0] ? `rolsuper=${r[0].rolsuper}, rolbypassrls=${r[0].rolbypassrls}` : "角色不存在",
+    id: "S1", title: "运行时身份受限，关键表的行级安全生效",
+    ok: appOk, detail: appDetail,
   });
 
   // 2) RLS 覆盖
@@ -59,24 +78,36 @@ async function main() {
     detail: missing.length ? missing.map((m) => m.relname).join(", ") : "全部覆盖",
   });
 
-  // 3) 沙箱角色不能连业务库
+  // 3) 先验证沙箱凭据能建立只读连接，再确认业务库在连接阶段拒绝它。
   const sandboxUrl = process.env.SANDBOX_DATABASE_URL;
-  const bizDb = new URL(process.env.DATABASE_URL!).pathname.slice(1);
   let sandboxBlocked = false;
   let sandboxDetail = "未配置 SANDBOX_DATABASE_URL，跳过";
   if (sandboxUrl) {
-    const u = new URL(sandboxUrl);
-    u.pathname = `/${bizDb}`;
-    const c = new Client({ connectionString: u.toString() });
+    const sandbox = new Client({ connectionString: sandboxUrl });
     try {
-      await c.connect();
-      await c.query("SELECT 1 FROM messages LIMIT 1");
-      sandboxDetail = "沙箱角色竟然能读业务库！";
+      await sandbox.connect();
+      const { rows: [readOnly] } = await sandbox.query("SHOW transaction_read_only");
+      if (readOnly.transaction_read_only !== "on") throw new Error("沙箱连接的事务默认可写");
+      const business = new URL(process.env.DATABASE_URL!);
+      const user = new URL(sandboxUrl);
+      business.username = user.username;
+      business.password = user.password;
+      business.searchParams.delete("user");
+      business.searchParams.delete("password");
+      const check = new Client({ connectionString: business.href });
+      try {
+        await check.connect();
+        sandboxDetail = `沙箱角色可以连接业务库 ${bizDb}`;
+      } catch (e: any) {
+        sandboxBlocked = e.code === "42501";
+        sandboxDetail = sandboxBlocked ? "业务库拒绝连接（42501）" : `连接失败原因未经证实（${e.code ?? "无错误码"}）`;
+      } finally {
+        await check.end().catch(() => {});
+      }
     } catch (e: any) {
-      sandboxBlocked = /permission denied|拒绝|no pg_hba|does not exist/i.test(String(e.message));
-      sandboxDetail = String(e.message).split("\n")[0];
+      sandboxDetail = `未能验证有效的只读沙箱连接：${e.code ?? e.message}`;
     } finally {
-      await c.end().catch(() => {});
+      await sandbox.end().catch(() => {});
     }
   }
   results.push({ id: "S3", title: "SQL 练习沙箱无法访问业务库", ok: sandboxBlocked, detail: sandboxDetail });

@@ -9,30 +9,36 @@ import { DECOR_CATALOG, DECOR_LOAD_CAP, DECOR_PRESETS, loadOf, presetLoad, total
 const PERM: Record<string, string> = { read_own: "只读本人数据", propose: "只提建议", write_rules: "后端规则写入（模型不可直接调用）" };
 
 export function SettingsPanel() {
-  const { space, reload, toast } = useSpace();
+  const { space, reload, toast, readOnly, setViewPreferences } = useSpace();
   const skyTheme = useSkyTheme();
   const decorStore = useDecor();
   const decorLoad = totalLoad(decorStore.decor);
   const [tools, setTools] = useState<any[]>([]);
   useEffect(() => { api<any[]>("/api/agent/tools").then(setTools).catch(() => {}); }, []);
-  const set = async (p: any) => { try { await api("/api/me/preferences", { body: p }); await reload(); } catch (e: any) { toast(e.message, "error"); } };
+  const set = async (p: Partial<Pick<typeof space.user, "reducedMotion" | "renderMode" | "timezone">>) => {
+    if (readOnly) {
+      setViewPreferences({ renderMode: p.renderMode ?? space.user.renderMode, reducedMotion: p.reducedMotion ?? space.user.reducedMotion });
+      return;
+    }
+    try { await api("/api/me/preferences", { body: p }); await reload(); } catch (e: any) { toast(e.message, "error"); }
+  };
   return (
     <div className="panel-body">
       <div className="section card stack">
         <h3>显示</h3>
         <label className="row"><input type="checkbox" checked={space.user.reducedMotion} onChange={(e) => set({ reducedMotion: e.target.checked })} />低动效（关闭镜头动画、入场动画、花瓣展开与光点）</label>
         <label className="field"><span>星球渲染</span>
-          <select className="select" value={space.user.renderMode} onChange={(e) => set({ renderMode: e.target.value })}>
+          <select className="select" value={space.user.renderMode} onChange={(e) => set({ renderMode: e.target.value as typeof space.user.renderMode })}>
             <option value="auto">自动（设备报告 3D 性能受限时使用静态绘本）</option><option value="3d">3D（WebGL）</option><option value="2d">静态绘本（SVG，最省电）</option>
           </select>
         </label>
         <label className="field"><span>时区（用于历史检索的日期范围）</span>
-          <select className="select" value={space.user.timezone} onChange={(e) => set({ timezone: e.target.value })}>
+          <select className="select" disabled={readOnly} value={space.user.timezone} onChange={(e) => set({ timezone: e.target.value })}>
             {["Asia/Shanghai", "Asia/Tokyo", "America/Los_Angeles", "America/New_York", "Europe/London", "UTC"].map((z) => <option key={z} value={z}>{z}</option>)}
           </select>
         </label>
       </div>
-      <div className="section card">
+      <fieldset className="section card" disabled={readOnly}>
         <h3>天空</h3>
         <div className="row">
           {SKY_THEMES.map((t) => (
@@ -42,8 +48,8 @@ export function SettingsPanel() {
           ))}
         </div>
         <p className="small muted">天空主题目前存在本机浏览器；跨设备同步需要后端加字段（A 的 `users.sky_theme`）。</p>
-      </div>
-      <div className="section card">
+      </fieldset>
+      <fieldset className="section card" disabled={readOnly}>
         <h3>星球装饰</h3>
         <div className="row" style={{ flexWrap: "wrap", gap: 4, marginBottom: 4 }}>
           {DECOR_PRESETS.map((p) => {
@@ -89,7 +95,7 @@ export function SettingsPanel() {
           </div>
         ))}
         <p className="small muted">原型：装饰位置存在本机浏览器；接 A 的 `/api/decor` 后可跨设备，也能开放「参观别人的星球」。</p>
-      </div>
+      </fieldset>
       <div className="section card">
         <h3>大模型</h3>
         <p className="small">{space.llm.note}</p>

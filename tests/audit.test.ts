@@ -11,9 +11,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "pg";
-import { q, q1, withTx } from "@/db";
+import { q, q1, runAsUser, withTx } from "@/db";
 import { createClass, joinClass, setSharing } from "@/server/classes";
 import { addEvidence } from "@/server/growth";
+import { archiveConversation, conversationArchive, conversationWindow, restoreConversation, sendMessage } from "@/server/chat";
+import { listConversations } from "@/server/history";
 import { concept, makeUser } from "./helpers";
 
 function readDotEnv(key: string): string | undefined {
@@ -45,6 +47,26 @@ describe("audit_log（分区 + 触发器 + RLS）", () => {
   });
 
   afterAll(async () => { if (app) await app.end(); });
+
+  it("归档与恢复保留原消息并记录操作，其他用户不能读取日志或恢复", async () => {
+    const owner = await makeUser("archive");
+    const other = await makeUser("archiveother");
+    const turn = await runAsUser(owner.id, () => sendMessage(owner, { text: "LEFT JOIN 怎样保留未匹配的左表行？" }));
+    const id = turn.conversation.id;
+    await runAsUser(owner.id, () => archiveConversation(owner, id));
+    expect((await listConversations(owner.id)).find(item => item.id === id)).toBeUndefined();
+    expect((await conversationArchive(owner.id)).archived[0]?.id).toBe(id);
+    expect(await conversationArchive(other.id)).toEqual({ archived: [], logs: [] });
+    await expect(runAsUser(other.id, () => restoreConversation(other, id))).rejects.toMatchObject({ status: 404 });
+
+    await runAsUser(owner.id, () => restoreConversation(owner, id));
+    expect((await listConversations(owner.id)).some(item => item.id === id)).toBe(true);
+    const reopened = await conversationWindow(owner.id, id);
+    expect(reopened.messages.map(m => m.id)).toEqual(turn.messages.map(m => m.id));
+    const archive = await conversationArchive(owner.id);
+    expect(archive.archived).toEqual([]);
+    expect(archive.logs.map(item => item.action)).toEqual(["restore", "archive"]);
+  });
 
   it("修改分享偏好：记录 actor、旧值与新值", async () => {
     const u = await makeUser("au");

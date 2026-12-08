@@ -15,7 +15,7 @@
 | 9 | 写笔记，撤销对应学习证据 | 记录撤销时间与原因，按规则重算成长 | 通过（HTTP）；qa-api QA09；practice-growth 撤销测试通过 |
 | 10 | 读取成长时间轴，打开当前时刻 as-of | 有撤销事件，可返回历史花园快照 | 通过（HTTP）；qa-api QA10；asof 5 例覆盖历史/跨用户拒绝 |
 | 11 | 非成员访问班级，再加入/切换公开星球 | 非成员 403；未公开者隐藏，分享后出现 | 通过（HTTP + kv_app）；qa-api QA11、galaxy-view 3 例；2D SVG，未交付 3D 环绕 |
-| 12 | 新建学习卡并发布到班级，另一成员读取 | 指定版本可见 | 通过（HTTP + kv_app）；qa-api QA12 |
+| 12 | 两个学生从互补意愿组队、讨论、结题、修订与撤下学习卡 | 结题后本班可读成果正文，修订保存后仍读旧版，显式发布切换至新版，撤下保留个人历史 | `class-collaboration.test.ts` 与双会话 `tests/e2e/class-collaboration.mjs`，另有 qa-api QA12 |
 
 ## 复现
 

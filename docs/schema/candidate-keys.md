@@ -56,7 +56,7 @@
 |plants|(id)|(id)；(garden_id, concept_id)|—|—|—|
 |sharing_preferences|(class_id, user_id)|(class_id, user_id)|—|—|—|
 |study_group_members|(group_id, user_id)|(group_id, user_id)|—|—|—|
-|study_groups|(id)|(id)|—|—|—|
+|study_groups|(id)|(id)|—|(result_card_id)|—|
 |subjects|(id)|(id)|—|(code)；(owner_user_id, code)|—|
 |task_concepts|(task_id, concept_id)|(task_id, concept_id)|—|—|—|
 |task_hints|(id)|(id)；(task_version_id, ord)|—|—|—|

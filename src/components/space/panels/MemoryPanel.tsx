@@ -23,7 +23,7 @@ const KIND: Record<string, { label: string; cls: string }> = {
 };
 
 export function MemoryPanel() {
-  const { open, toast } = useSpace();
+  const { open, toast, readOnly } = useSpace();
   const [list, setList] = useState<Memory[] | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -77,8 +77,8 @@ export function MemoryPanel() {
             <div style={{ marginTop: 8, lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{m.content}</div>
           )}
           <div className="row" style={{ marginTop: 8 }}>
-            <button className="btn btn-ghost btn-sm" onClick={() => startEdit(m)}>修正</button>
-            <button className="btn btn-quiet btn-sm" onClick={() => del(m)}>遗忘</button>
+            <button className="btn btn-ghost btn-sm" disabled={readOnly} onClick={() => startEdit(m)}>修正</button>
+            <button className="btn btn-quiet btn-sm" disabled={readOnly} onClick={() => del(m)}>遗忘</button>
             {m.sourceConversationId && m.sourceMessageId && (
               <button className="btn btn-quiet btn-sm" onClick={() => jump(m)}>来源：{m.sourceConversationTitle ?? "原对话"}</button>
             )}

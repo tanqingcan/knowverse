@@ -232,6 +232,20 @@
       "when": 1793640000000,
       "tag": "0032_material_rag",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1793650000000,
+      "tag": "0033_group_result_card",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1793660000000,
+      "tag": "0034_conversation_archive_audit",
+      "breakpoints": true
     }
   ]
 }

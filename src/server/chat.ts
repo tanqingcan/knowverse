@@ -1,7 +1,7 @@
 /**
  * 对话服务：消息持久化 → 智能体（事务外）→ 结果、引用、标签、证据（短事务）
  */
-import { q, q1, withTx } from "@/db";
+import { currentUserReadOnly, q, q1, withTx } from "@/db";
 import type { CurrentUser } from "./auth";
 import { AppError, notFound } from "./errors";
 import { runChatTurn } from "./agent/chat-agent";
@@ -140,9 +140,11 @@ export async function conversationWindow(userId: string, conversationId: string,
                          FROM conversations c LEFT JOIN subjects s ON s.id = c.subject_id LEFT JOIN concepts k ON k.id = c.focus_concept_id
                          WHERE c.id = $1 AND c.user_id = $2`, [conversationId, userId]);
   if (!conv) throw notFound("会话");
-  await q(`UPDATE messages SET status = 'failed', error_message = '生成被中断（服务重启或连接断开），可以安全重试'
-           WHERE conversation_id = $1 AND user_id = $2 AND status = 'pending' AND created_at < now() - make_interval(secs => $3)`,
-    [conversationId, userId, STALE_PENDING_MS() / 1000]);
+  if (!currentUserReadOnly()) {
+    await q(`UPDATE messages SET status = 'failed', error_message = '生成被中断（服务重启或连接断开），可以安全重试'
+             WHERE conversation_id = $1 AND user_id = $2 AND status = 'pending' AND created_at < now() - make_interval(secs => $3)`,
+      [conversationId, userId, STALE_PENDING_MS() / 1000]);
+  }
   const limit = opts.limit ?? 60;
   let fromSeq = 0;
   if (opts.aroundMessageId) {
@@ -237,9 +239,38 @@ export async function renameConversation(user: CurrentUser, id: string, title: s
 
 /** 归档会话：保留消息、引用与证据（证据可能仍引用这些消息），只是不再出现在列表与检索中 */
 export async function archiveConversation(user: CurrentUser, id: string) {
-  const r = await q(`UPDATE conversations SET archived_at = now() WHERE id = $1 AND user_id = $2 AND archived_at IS NULL RETURNING id`, [id, user.id]);
-  if (!r.length) throw notFound("会话");
+  await withTx(async (c) => {
+    const r = await c.query(`UPDATE conversations SET archived_at = now() WHERE id = $1 AND user_id = $2 AND archived_at IS NULL RETURNING id`, [id, user.id]);
+    if (!r.rowCount) throw notFound("会话");
+    await c.query(`UPDATE users SET last_conversation_id = NULL WHERE id = $1 AND last_conversation_id = $2`, [user.id, id]);
+  });
   return { ok: true };
+}
+
+export async function restoreConversation(user: CurrentUser, id: string) {
+  const r = await q(
+    `UPDATE conversations SET archived_at = NULL, updated_at = now()
+     WHERE id = $1 AND user_id = $2 AND archived_at IS NOT NULL RETURNING id`, [id, user.id],
+  );
+  if (!r.length) throw notFound("已归档会话");
+  return { ok: true };
+}
+
+export async function conversationArchive(userId: string) {
+  const [archived, logs] = await Promise.all([
+    q<{id: string; title: string; archivedAt: Date}>(`
+      SELECT id, title, archived_at AS "archivedAt" FROM conversations
+      WHERE user_id = $1 AND archived_at IS NOT NULL ORDER BY archived_at DESC, id LIMIT 60`, [userId]),
+    q<{id: string; title: string; at: Date; action: "archive" | "restore"}>(`
+      SELECT id::text, new_row->>'title' AS title, at,
+             CASE WHEN new_row->>'archived_at' IS NULL THEN 'restore' ELSE 'archive' END AS action
+      FROM audit_log
+      WHERE actor_user_id = $1 AND table_name = 'conversations' AND op = 'UPDATE'
+        AND new_row->>'user_id' = $1::text
+        AND (old_row->>'archived_at') IS DISTINCT FROM (new_row->>'archived_at')
+      ORDER BY at DESC, id DESC LIMIT 30`, [userId]),
+  ]);
+  return { archived, logs };
 }
 
 export { normName };
