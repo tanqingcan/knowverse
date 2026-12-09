@@ -11,9 +11,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "pg";
-import { q, q1, withTx } from "@/db";
+import { q, q1, runAsUser, withTx } from "@/db";
 import { createClass, joinClass, setSharing } from "@/server/classes";
-import { addEvidence } from "@/server/growth";
+import { createNote } from "@/server/world";
+import { archiveConversation, conversationArchive, conversationWindow, restoreConversation, sendMessage } from "@/server/chat";
+import { listConversations } from "@/server/history";
 import { concept, makeUser } from "./helpers";
 
 function readDotEnv(key: string): string | undefined {
@@ -46,6 +48,26 @@ describe("audit_log（分区 + 触发器 + RLS）", () => {
 
   afterAll(async () => { if (app) await app.end(); });
 
+  it("归档与恢复保留原消息并记录操作，其他用户不能读取日志或恢复", async () => {
+    const owner = await makeUser("archive");
+    const other = await makeUser("archiveother");
+    const turn = await runAsUser(owner.id, () => sendMessage(owner, { text: "LEFT JOIN 怎样保留未匹配的左表行？" }));
+    const id = turn.conversation.id;
+    await runAsUser(owner.id, () => archiveConversation(owner, id));
+    expect((await listConversations(owner.id)).find(item => item.id === id)).toBeUndefined();
+    expect((await conversationArchive(owner.id)).archived[0]?.id).toBe(id);
+    expect(await conversationArchive(other.id)).toEqual({ archived: [], logs: [] });
+    await expect(runAsUser(other.id, () => restoreConversation(other, id))).rejects.toMatchObject({ status: 404 });
+
+    await runAsUser(owner.id, () => restoreConversation(owner, id));
+    expect((await listConversations(owner.id)).some(item => item.id === id)).toBe(true);
+    const reopened = await conversationWindow(owner.id, id);
+    expect(reopened.messages.map(m => m.id)).toEqual(turn.messages.map(m => m.id));
+    const archive = await conversationArchive(owner.id);
+    expect(archive.archived).toEqual([]);
+    expect(archive.logs.map(item => item.action)).toEqual(["restore", "archive"]);
+  });
+
   it("修改分享偏好：记录 actor、旧值与新值", async () => {
     const u = await makeUser("au");
     const { classId } = await createClass(u, "审计星系");
@@ -68,10 +90,12 @@ describe("audit_log（分区 + 触发器 + RLS）", () => {
     expect(joined!.n).toBeGreaterThan(0);
 
     const cid = await concept("左外连接");
-    await withTx((c) => addEvidence(c, { userId: b.id, conceptId: cid, kind: "note", detail: "审计测试笔记" }));
-    const ev = await q1<{ n: number }>(
-      `SELECT count(*)::int n FROM audit_log WHERE table_name = 'learning_evidence' AND op = 'INSERT' AND new_row->>'user_id' = $1`, [b.id]);
-    expect(ev!.n).toBeGreaterThan(0);
+    const { noteId } = await runAsUser(b.id, () => createNote(b, { conceptId: cid, title: "审计测试笔记", content: "左外连接保留左侧记录。" }));
+    const ev = await q1<{ noteId: string }>(
+      `SELECT new_row->>'note_id' AS "noteId" FROM audit_log
+       WHERE actor_user_id = $1 AND table_name = 'learning_evidence' AND op = 'INSERT'
+         AND new_row->>'user_id' = $1::text AND new_row->>'kind' = 'note'`, [b.id]);
+    expect(ev?.noteId).toBe(noteId);
     void classId;
   });
 

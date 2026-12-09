@@ -17,6 +17,10 @@ type Msg = {
   citations: Citation[]; tags: Tag[]; suggestions: { id: string; name: string }[];
 };
 type Win = { conversation: { id: string; title: string; origin: string; subjectId: string | null; subjectName: string | null; focusConceptId: string | null; focusConceptName: string | null }; hasEarlier: boolean; messages: Msg[] };
+type ArchiveView = {
+  archived: { id: string; title: string; archivedAt: string }[];
+  logs: { id: string; title: string; at: string; action: "archive" | "restore" }[];
+};
 
 const BASIS: Record<string, { label: string; cls: string; tip: string }> = {
   materials: { label: "资料依据", cls: "mist", tip: "回答依据检索到的资料片段" },
@@ -26,18 +30,21 @@ const BASIS: Record<string, { label: string; cls: string; tip: string }> = {
 };
 
 export function loc(c: { fileType: string; pageNo: number | null; paragraphNo: number | null }) {
+  if (c.fileType === "md" && c.pageNo != null) return `原课件第 ${c.pageNo} 张（提取稿）`;
   if (c.pageNo != null) return c.fileType === "pptx" ? `第 ${c.pageNo} 页幻灯片` : `第 ${c.pageNo} 页`;
   if (c.paragraphNo != null) return `第 ${c.paragraphNo} 段`;
   return "全文";
 }
 
 export function ChatPanel() {
-  const { panel, setPanelPatch, open, onGrowth, toast, space, setBusy } = useSpace();
+  const { panel, setPanelPatch, open, onGrowth, toast, space, setBusy, readOnly, reload } = useSpace();
   const { concepts } = useConcepts();
   const [win, setWin] = useState<Win | null>(null);
   const [list, setList] = useState<any[] | null>(null);
   // H42：会话历史默认折叠（标题/按钮里再展开），不再一进来就占掉窗口 1/3
-  const [showList, setShowList] = useState(false);
+  const [showList, setShowList] = useState(readOnly);
+  const [showArchive, setShowArchive] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   // H48：未发送的草稿要跨「关窗/开窗」保留（面板卸载不丢）——按会话 id 存 localStorage
   const draftKey = `kv-chat-draft:${panel.conversationId ?? "new"}`;
   const [text, setText] = useState<string>(() => {
@@ -64,12 +71,12 @@ export function ChatPanel() {
   useEffect(() => { loadList(); }, []);
 
   useEffect(() => {
-    if (!panel.conversationId) { setWin(null); setShowList(false); return; }
+    if (!panel.conversationId) { setWin(null); setShowList(readOnly); return; }
     setErr(null);
     const qs = panel.messageId ? `?around=${panel.messageId}` : "";
     api<Win>(`/api/conversations/${panel.conversationId}${qs}`).then((w) => { setWin(w); setTitle(w.conversation.title); setShowList(false); })
       .catch((e) => setErr(e.message));
-  }, [panel.conversationId, panel.messageId]);
+  }, [panel.conversationId, panel.messageId, readOnly]);
 
   useEffect(() => { if (panel.conceptId) setFocusConcept(panel.conceptId); }, [panel.conceptId]);
 
@@ -85,7 +92,7 @@ export function ChatPanel() {
 
   const send = async () => {
     const t = text.trim();
-    if (!t || sending) return;
+    if (readOnly || !t || sending) return;
     setSending(true); setBusy(true); setErr(null); setPendingText(t); setDraft("");
     try {
       const r = await api<Win & { growth: any[] }>("/api/chat", { body: { conversationId: win?.conversation.id ?? null, text: t, focusConceptId: (!win && focusConcept) ? focusConcept : (focusConcept || null) } });
@@ -148,6 +155,25 @@ export function ChatPanel() {
     setWin({ ...win, hasEarlier: w.hasEarlier, messages: [...w.messages, ...win.messages] });
   };
 
+  const archive = async () => {
+    if (!win || readOnly || archiving || sending) return;
+    setArchiving(true);
+    try {
+      await api(`/api/conversations/${win.conversation.id}`, { method: "DELETE" });
+      setPanelPatch({ conversationId: null, messageId: null });
+      setWin(null);
+      setShowList(false);
+      setShowArchive(true);
+      loadList();
+      void reload();
+      toast("已归档，可在回收站恢复");
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "归档失败", "error");
+    } finally {
+      setArchiving(false);
+    }
+  };
+
   const focusName = concepts.find((c) => c.id === focusConcept)?.name;
   const msgs = win?.messages ?? [];
   const locatedMsg = located ? msgs.find((m) => m.id === located) : null;
@@ -155,11 +181,13 @@ export function ChatPanel() {
   return (
     <div className="chat">
       <div className="chat-bar">
-        <button className="btn btn-ghost btn-sm" onClick={() => setShowList(!showList)} aria-expanded={showList}>会话列表{list ? ` · ${list.length}` : ""}</button>
-        <button className="btn btn-ghost btn-sm" onClick={() => { setPanelPatch({ conversationId: null, messageId: null }); setWin(null); setShowList(false); }}>新对话</button>
-        {win && !editingTitle && <button className="btn btn-quiet btn-sm grow" style={{ justifyContent: "flex-start", overflow: "hidden", fontWeight: 600 }} onClick={() => setEditingTitle(true)} title="点击重命名">{win.conversation.title}</button>}
+        <button className="btn btn-ghost btn-sm" onClick={() => { setShowList(!showList); setShowArchive(false); }} aria-expanded={showList}>会话列表{list ? ` · ${list.length}` : ""}</button>
+        <button className="btn btn-ghost btn-sm" onClick={() => { setShowArchive(!showArchive); setShowList(false); }} aria-expanded={showArchive}>{readOnly ? "操作日志" : "回收站与日志"}</button>
+        {!readOnly && <button className="btn btn-ghost btn-sm" onClick={() => { setPanelPatch({ conversationId: null, messageId: null }); setWin(null); setShowList(false); setShowArchive(false); }}>新对话</button>}
+        {win && !editingTitle && <button className="btn btn-quiet btn-sm grow" disabled={readOnly} style={{ justifyContent: "flex-start", overflow: "hidden", fontWeight: 600 }} onClick={() => setEditingTitle(true)} title="点击重命名">{win.conversation.title}</button>}
         {win && editingTitle && <input className="input grow" style={{ padding: "3px 8px" }} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => e.key === "Enter" && saveTitle()} />}
         {win?.conversation.origin === "seed" && <span className="chip gold" title="演示账号的预置历史">预置</span>}
+        {!readOnly && win && <button className="btn btn-ghost btn-sm" disabled={archiving || sending} onClick={archive}>归档会话</button>}
       </div>
 
       {showList && (
@@ -176,6 +204,8 @@ export function ChatPanel() {
         </div>
       )}
 
+      {showArchive && <ConversationArchive onRestore={loadList} />}
+
       {locatedMsg && (
         <div className="locate-banner note"><span className="lamp-line">你上次的问题，在这里。</span><span>{fmtTime(locatedMsg.createdAt)} 的原消息已高亮，前后文都保留着；继续提问会接在这个会话里。</span>
           <button className="btn btn-quiet btn-sm" onClick={() => setPanelPatch({ messageId: null })}>取消高亮</button></div>
@@ -186,11 +216,11 @@ export function ChatPanel() {
         {!win && !pendingText && (
           <div className="empty">
             <div className="float" style={{ display: "inline-block" }}><GuideOrb size={56} /></div>
-            <p style={{ margin: "8px 0 4px", color: "var(--ink)" }}>想聊哪一株花？或者直接问我任何学科的问题。</p>
-            <p className="small">回答会尽量依据你的资料，并标出版本和页码；资料不足时我会说明。</p>
+            <p style={{ margin: "8px 0 4px", color: "var(--ink)" }}>{readOnly ? "从会话列表打开已有问答。" : "想聊哪一株花？或者直接问我任何学科的问题。"}</p>
+            {!readOnly && <p className="small">回答会尽量依据你的资料，并标出版本和页码；资料不足时我会说明。</p>}
             <div className="row" style={{ justifyContent: "center", marginTop: 10 }}>
               {["LEFT JOIN 之后把右表条件写在 WHERE 里，为什么结果像内连接？", "P(A|B) 和 P(B|A) 有什么区别？", "根据我的记录给我出几道题"].map((s) => (
-                <button key={s} className="chip" style={{ cursor: "pointer" }} onClick={() => setDraft(s)}>{s}</button>
+                <button key={s} className="chip" disabled={readOnly} style={{ cursor: "pointer" }} onClick={() => setDraft(s)}>{s}</button>
               ))}
             </div>
           </div>
@@ -204,17 +234,17 @@ export function ChatPanel() {
                 {m.tags.filter((t) => t.status !== "rejected").map((t) => (
                   <span key={t.conceptId} className={`chip ${t.status === "confirmed" ? "sage" : ""}`} title={t.status === "confirmed" ? "已确认的知识点" : "AI 候选标签：确认或移除"}>
                     {t.status === "candidate" && "候选 · "}{t.name}
-                    {t.status === "candidate" && <button aria-label={`确认标签 ${t.name}`} onClick={() => setTag(m, t.conceptId, "confirmed")}>✓</button>}
-                    <button aria-label={`移除标签 ${t.name}`} onClick={() => setTag(m, t.conceptId, "rejected")}>✕</button>
+                    {t.status === "candidate" && <button disabled={readOnly} aria-label={`确认标签 ${t.name}`} onClick={() => setTag(m, t.conceptId, "confirmed")}>✓</button>}
+                    <button disabled={readOnly} aria-label={`移除标签 ${t.name}`} onClick={() => setTag(m, t.conceptId, "rejected")}>✕</button>
                   </span>
                 ))}
                 {m.suggestions.map((s) => (
                   <span key={s.id} className="chip mist" title="AI 提出的新概念；不会自动建立">新概念？{s.name}
-                    <button aria-label={`建立知识点 ${s.name}`} onClick={() => suggestion(s.id, "accept")}>建立</button>
-                    <button aria-label={`忽略 ${s.name}`} onClick={() => suggestion(s.id, "dismiss")}>✕</button>
+                    <button disabled={readOnly} aria-label={`建立知识点 ${s.name}`} onClick={() => suggestion(s.id, "accept")}>建立</button>
+                    <button disabled={readOnly} aria-label={`忽略 ${s.name}`} onClick={() => suggestion(s.id, "dismiss")}>✕</button>
                   </span>
                 ))}
-                <AddTag onAdd={(cid) => setTag(m, cid, "confirmed")} exclude={m.tags.filter((t) => t.status !== "rejected").map((t) => t.conceptId)} subjectId={win?.conversation.subjectId ?? null} />
+                {!readOnly && <AddTag onAdd={(cid) => setTag(m, cid, "confirmed")} exclude={m.tags.filter((t) => t.status !== "rejected").map((t) => t.conceptId)} subjectId={win?.conversation.subjectId ?? null} />}
               </div>
               <div className="meta">{fmtTime(m.createdAt)}</div>
             </div>
@@ -226,7 +256,7 @@ export function ChatPanel() {
               {m.status === "pending" && <div className="thinking">星灯正在读资料与你的记录…</div>}
               {m.status === "failed" && (
                 <div className="err">回答没有生成成功：{m.errorMessage}
-                  <div style={{ marginTop: 6 }}><button className="btn btn-ghost btn-sm" disabled={sending} onClick={() => retry(m.id)}>重试</button></div>
+                  <div style={{ marginTop: 6 }}><button className="btn btn-ghost btn-sm" disabled={readOnly || sending} onClick={() => retry(m.id)}>重试</button></div>
                 </div>
               )}
               {m.status === "complete" && (
@@ -271,7 +301,7 @@ export function ChatPanel() {
       <div className="composer">
         <div className="ctx">
           <label className="small muted" htmlFor="focus-concept">围绕知识点</label>
-          <select id="focus-concept" className="select" style={{ width: "auto", padding: "2px 8px", fontSize: 13 }} value={focusConcept} onChange={(e) => setFocusConcept(e.target.value)}>
+          <select id="focus-concept" className="select" disabled={readOnly} style={{ width: "auto", padding: "2px 8px", fontSize: 13 }} value={focusConcept} onChange={(e) => setFocusConcept(e.target.value)}>
             <option value="">（不指定，自动识别）</option>
             {space.plants.map((p) => <option key={p.id} value={p.conceptId}>{p.conceptName}</option>)}
           </select>
@@ -279,12 +309,73 @@ export function ChatPanel() {
         </div>
         <div className="box">
           <label className="sr-only" htmlFor="chat-input">输入问题</label>
-          <textarea id="chat-input" className="textarea" rows={2} value={text} maxLength={4000} placeholder={win ? "继续提问…（Enter 发送，Shift+Enter 换行）" : "问星灯一个问题…"}
+          <textarea id="chat-input" className="textarea" rows={2} disabled={readOnly} value={readOnly ? "" : text} maxLength={4000} placeholder={readOnly ? "游客可查看已保存的问答" : win ? "继续提问…（Enter 发送，Shift+Enter 换行）" : "问星灯一个问题…"}
             onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
-          <button className="btn btn-primary" disabled={sending || !text.trim()} onClick={send}>{sending ? "…" : "发送"}</button>
+          <button className="btn btn-primary" disabled={readOnly || sending || !text.trim()} onClick={send}>{sending ? "…" : "发送"}</button>
         </div>
       </div>
     </div>
+  );
+}
+
+function ConversationArchive({ onRestore }: { onRestore: () => Promise<unknown> }) {
+  const { readOnly, toast } = useSpace();
+  const [view, setView] = useState<ArchiveView | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const refresh = async (signal?: AbortSignal) => {
+    try {
+      setView(await api<ArchiveView>("/api/conversations/archive", { signal }));
+      setError("");
+    } catch (e) {
+      if (!signal?.aborted) setError(e instanceof Error ? e.message : "读取失败");
+    }
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
+  }, []);
+  const restore = async (id: string) => {
+    if (readOnly || pending) return;
+    setPending(id);
+    try {
+      await api(`/api/conversations/${id}/restore`, { method: "POST" });
+      toast("会话已恢复");
+      await Promise.all([refresh(), onRestore()]);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "恢复失败", "error");
+    } finally {
+      setPending(null);
+    }
+  };
+  return (
+    <section className="conv-list" aria-label={readOnly ? "操作日志" : "回收站与日志"}>
+      {error && <p className="err" role="alert">{error} <button className="btn btn-quiet btn-sm" onClick={() => refresh()}>重试</button></p>}
+      {!view && !error && <p className="small muted">正在读取记录…</p>}
+      {view && <>
+        {!readOnly && <>
+          <h3>回收站</h3>
+          {view.archived.length === 0 && <p className="small muted">没有已归档的会话。</p>}
+          {view.archived.map(item => (
+            <div key={item.id} className="plant-row">
+              <span className="grow">{item.title}</span>
+              <time className="small muted" dateTime={item.archivedAt}>{fmtTime(item.archivedAt)}</time>
+              <button className="btn btn-ghost btn-sm" disabled={pending !== null} onClick={() => restore(item.id)}>{pending === item.id ? "恢复中…" : "恢复"}</button>
+            </div>
+          ))}
+        </>}
+        <h3>最近操作日志</h3>
+        {view.logs.length === 0 && <p className="small muted">还没有会话归档或恢复记录。</p>}
+        {view.logs.map(entry => (
+          <div key={entry.id} className="plant-row">
+            <span className={entry.action === "restore" ? "chip sage" : "chip"}>{entry.action === "restore" ? "恢复" : "归档"}</span>
+            <span className="grow">{entry.title}</span>
+            <time className="small muted" dateTime={entry.at}>{fmtTime(entry.at)}</time>
+          </div>
+        ))}
+      </>}
+    </section>
   );
 }
 
@@ -303,7 +394,7 @@ function AddTag({ onAdd, exclude, subjectId }: { onAdd: (id: string) => void; ex
 }
 
 function AssistantActions({ m, q, focusConceptId }: { m: Msg; q?: Msg; focusConceptId: string | null }) {
-  const { open, onGrowth, toast } = useSpace();
+  const { open, onGrowth, toast, readOnly } = useSpace();
   const [noting, setNoting] = useState(false);
   const confirmed = q?.tags.find((t) => t.status === "confirmed")?.conceptId ?? focusConceptId;
   const [conceptId, setConceptId] = useState(confirmed ?? "");
@@ -319,9 +410,9 @@ function AssistantActions({ m, q, focusConceptId }: { m: Msg; q?: Msg; focusConc
   return (
     <>
       <div className="actions">
-        <button className="btn btn-ghost btn-sm" onClick={() => setNoting(!noting)}>写成笔记</button>
+        <button className="btn btn-ghost btn-sm" disabled={readOnly} onClick={() => setNoting(!noting)}>写成笔记</button>
         <button className="btn btn-ghost btn-sm" onClick={() => open({ panel: "practice", conceptId: confirmed ?? null })}>做练习</button>
-        {confirmed && <button className="btn btn-ghost btn-sm" onClick={() => open({ panel: "cards", conceptId: confirmed, draft: "1" })}>整理学习卡</button>}
+        {confirmed && <button className="btn btn-ghost btn-sm" disabled={readOnly} onClick={() => open({ panel: "cards", conceptId: confirmed, draft: "1" })}>整理学习卡</button>}
       </div>
       {noting && (
         <div className="card" style={{ marginTop: 8 }}>

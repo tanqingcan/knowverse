@@ -9,31 +9,31 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { fromLayoutItem } from "@/lib/layout-api";
+import { STAGE_NAME } from "@/lib/flora";
 import { Sky } from "@/components/ui/Sky";
+import { useWebGL } from "@/components/world/useWebGL";
 import type { WorldPlant } from "@/components/world/layout";
+import type { PublicPlanet } from "@/server/planets";
 
 const GardenWorld = dynamic(() => import("@/components/world/GardenWorld").then((m) => m.GardenWorld), { ssr: false, loading: () => null });
 const StaticGarden = dynamic(() => import("@/components/world/StaticGarden").then((m) => m.StaticGarden), { ssr: false, loading: () => null });
 
-type VisitPlanet = {
-  userId: string;
-  displayName: string;
-  planetName: string | null;
-  natalPlant: { id: string; conceptName: string | null; species: string; color: string; nickname: string | null } | null;
-  gardens: { id: string; name: string; subjectId: string; subjectName: string; sortOrder: number }[];
-  plants: { id: string; gardenId: string; conceptId: string; conceptName: string; species: string; color: string; nickname: string | null; stage: string; isNatal: boolean }[];
-  decor: { kind: string; x: number; z: number; rot: number; scale: number; width: number | null; length: number | null; color: string | null; stage: string | null; parts?: Record<string, string> | null }[];
-};
-
 export default function VisitPage() {
   const [userId, setUserId] = useState<string | null>(null);
-  const [data, setData] = useState<VisitPlanet | null>(null);
+  const [classId, setClassId] = useState<string | null>(null);
+  const [data, setData] = useState<PublicPlanet | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [view, setView] = useState<"auto" | "3d" | "2d">("auto");
+  const [selected, setSelected] = useState<string | null>(null);
+  const webgl = useWebGL(view);
+  const illustrated = !webgl || failed;
 
   useEffect(() => {
-    const u = new URLSearchParams(window.location.search).get("user");
-    setUserId(u);
+    const params = new URLSearchParams(window.location.search);
+    setUserId(params.get("user"));
+    setClassId(params.get("class"));
   }, []);
 
   useEffect(() => {
@@ -41,11 +41,11 @@ export default function VisitPage() {
     let alive = true;
     setError(null);
     setData(null);
-    api<VisitPlanet>(`/api/planets/${userId}`)
+    api<PublicPlanet>(`/api/planets/${encodeURIComponent(userId)}${classId ? "?class=" + encodeURIComponent(classId) : ""}`)
       .then((d) => { if (alive) setData(d); })
-      .catch((e: any) => { if (alive) setError(e?.message ?? "加载失败"); });
+      .catch((e: unknown) => { if (alive) setError(e instanceof Error ? e.message : "加载失败"); });
     return () => { alive = false; };
-  }, [userId]);
+  }, [userId, classId]);
 
   const scenePlants: WorldPlant[] = (data?.plants ?? []).map((p) => ({
     id: p.id,
@@ -61,49 +61,60 @@ export default function VisitPage() {
   const planetName = data?.planetName ?? (data ? `${data.displayName}的星球` : "");
   const displayName = data?.displayName ?? "";
   // 参观只读：对方已发布的创造模式布局
-  const visitDecor = (data?.decor ?? []).map((d, i) => ({
-    id: `visit-${i}`, kind: d.kind, x: d.x, z: d.z, rot: d.rot, scale: d.scale,
-    width: d.width ?? undefined, length: d.length ?? undefined, color: d.color ?? undefined, stage: d.stage ?? undefined,
-    parts: d.parts ?? undefined,
-  }));
+  const visitDecor = (data?.decor ?? []).map((item, index) =>
+    fromLayoutItem({ ...item, instanceId: item.instanceId ?? `visit-${index}` }));
+  const switchView = (mode: "3d" | "2d") => { setFailed(false); setView(mode); };
 
   return (
-    <div className="app is-garden">
+    <div className="app is-garden visit-app">
       <Sky />
-      <section className="world-wrap" aria-label={data ? `参观 ${displayName} 的星球（只读）` : "参观星球（只读）"}>
-        {!userId ? (
-          <div className="empty" role="status">缺少要参观的用户：请使用 <code>/visit?user=&lt;userId&gt;</code> 访问。</div>
-        ) : error ? (
-          <div className="empty" role="alert">{error}</div>
-        ) : !data ? (
-          <div className="empty" role="status">加载中…</div>
-        ) : !failed ? (
-          <GardenWorld
-            plants={scenePlants}
-            gardens={gardens}
-            mode="garden"
-            reduced={false}
-            pose="idle"
-            lampState="idle"
-            signText={planetName}
-            signSub="同学 · 只读"
-            recenterKey={0}
-            intro="none"
-            readOnly
-            decor={visitDecor as any}
-            onFail={() => setFailed(true)}
-          />
-        ) : (
-          <StaticGarden plants={scenePlants} gardens={gardens} celebrate={null} reduced={false} compact={false} pose="idle" signText={planetName} decor={visitDecor} />
-        )}
-      </section>
       <header className="topnav">
         <div className="brand" aria-label="知屿 KNOWVERSE">知屿<small>KNOWVERSE</small></div>
         <div className="nav-right">
+          <Link className="btn btn-quiet btn-sm" href={classId ? `/space?p=galaxy&class=${encodeURIComponent(classId)}` : "/space?p=galaxy"}>返回班级共学</Link>
           <Link className="btn btn-soft btn-sm" href="/space">回到我的星球</Link>
         </div>
       </header>
-      {data && <div className="visit-note" role="status">你在参观「{displayName}」的星球 · 只读，不能编辑</div>}
+      <main className="visit-content" aria-label="星球参观">
+        {error ? <p className="empty" role="alert">{error}</p> : !data ? <p className="empty" role="status">正在打开星球…</p> : <>
+          <div className="visit-heading">
+            <div>
+              <p className="visit-note">正在参观 {displayName} · 只读</p>
+              <h1>{planetName}</h1>
+            </div>
+            <div className="visit-views" role="group" aria-label="星球视图">
+              <button type="button" aria-pressed={!illustrated} onClick={() => switchView("3d")}>3D</button>
+              <button type="button" aria-pressed={illustrated} onClick={() => switchView("2d")}>绘本</button>
+            </div>
+          </div>
+          <div className="visit-grid">
+            <section className={`visit-world${illustrated ? " is-illustrated" : ""}`} aria-label={`${planetName}的花园`}>
+              {illustrated ? (
+                <StaticGarden plants={scenePlants} gardens={gardens} selectedId={selected}
+                  onSelect={setSelected} reduced pose="idle" signText={planetName} decor={visitDecor} />
+              ) : (
+                <GardenWorld plants={scenePlants} gardens={gardens} selectedId={selected} onSelect={setSelected}
+                  mode="garden" reduced={false} pose="idle" lampState="idle" signText={planetName}
+                  signSub="同学 · 只读" recenterKey={0} intro="none" readOnly
+                  decor={visitDecor} onFail={() => setFailed(true)} />
+              )}
+              {!illustrated && <p className="visit-gesture">拖动旋转 · 双指缩放</p>}
+            </section>
+            <section className="visit-stages" aria-labelledby="visit-stages-title">
+              <h2 id="visit-stages-title">分享的知识点</h2>
+              {scenePlants.length ? <ul>{scenePlants.map(plant => (
+                <li key={plant.id}>
+                  <button className="visit-plant" type="button" aria-pressed={selected === plant.id} onClick={() => setSelected(plant.id)}>
+                    <span>{plant.conceptName}</span><b>{STAGE_NAME[plant.stage]}</b>
+                  </button>
+                </li>
+              ))}</ul> : <p>这颗星球暂无已分享的知识点阶段。</p>}
+              {illustrated && view === "3d" && <p className="visit-view-note" role="status">当前浏览器未能打开 3D，已显示绘本视图。</p>}
+              <Link className="btn btn-soft btn-sm visit-explore" href={classId ? `/space?p=galaxy&class=${encodeURIComponent(classId)}` : "/space?p=galaxy"}>看其他星球和学习成果</Link>
+            </section>
+          </div>
+        </>}
+      </main>
     </div>
   );
 }

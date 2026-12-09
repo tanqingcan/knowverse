@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ZodError, type ZodTypeAny, type z } from "zod";
-import { AppError } from "./errors";
+import { AppError, forbidden } from "./errors";
 import { requireUser, type CurrentUser } from "./auth";
 import { runAsUser } from "@/db";
+import { readOnlyClassroomEnabled } from "./classroom-config";
 
 export function ok(data: unknown, init?: ResponseInit) {
   return NextResponse.json({ ok: true, data }, init);
@@ -25,15 +26,23 @@ export async function parseBody<S extends ZodTypeAny>(req: Request, schema: S): 
 }
 
 type Ctx<P> = { params: Promise<P> };
+const browsingPosts = new Set(["/api/history/search", "/api/practice/suggest"]);
 
 /** 需要登录的路由：所有业务查询都以 user.id 作为权限条件 */
 export function authed<P = Record<string, string>>(fn: (req: NextRequest, user: CurrentUser, params: P) => Promise<Response | unknown>) {
   return async (req: NextRequest, ctx: Ctx<P>) => {
     try {
       const user = await requireUser();
+      const readOnly = readOnlyClassroomEnabled();
+      if (readOnly) {
+        if (!user.isDemo || user.handle !== "demo") throw forbidden();
+        const browsing = req.method === "GET" || req.method === "HEAD" ||
+          (req.method === "POST" && browsingPosts.has(req.nextUrl.pathname.replace(/\/$/, "")));
+        if (!browsing) throw new AppError("classroom_read_only", "游客可以浏览，演示数据为只读", 403);
+      }
       const params = (await ctx?.params) ?? ({} as P);
       // 把用户放进请求级上下文：数据库在事务内以 app.user_id 执行行级安全策略
-      const r = await runAsUser(user.id, () => fn(req, user, params));
+      const r = await runAsUser(user.id, () => fn(req, user, params), { readOnly });
       return r instanceof Response ? r : ok(r);
     } catch (e) {
       return fail(e);

@@ -17,7 +17,7 @@
 | P1 优先增强 | 资料温室（TXT / MD / 文本 PDF / PPTX 正文及备注提取，版本，分块，候选概念，引用定位） | 已实现 |
 | | 薄弱点练习（诊断、选题理由、提示记录、SQL 只读沙箱判题、选择 / 数值 / 开放题） | 已实现 |
 | | 花朵成长与依据、证据修正、成长时间轴与回放 | 已实现 |
-| P2 | 班级星系、分享偏好、互补伙伴匹配、共学小组（并发名额）、贡献、学习卡版本与发布、outbox | 已实现（基础版） |
+| P2 | 班级邀请码与分享偏好、互补匹配、限额小组、提问／讲解／复核、结题成果卡、个人修订与按班发布和撤下 | 已实现，[双账号演示](docs/demo-scripts.md#班级共学双人演示) |
 
 界面：3D 绘本微缩花园（React Three Fiber，固定 3/4 俯视角、有限拖动）+ 无 WebGL 时的静态绘本场景；花园模式 / 专注学习模式；桌面与手机布局；低动效；键盘可达。设计说明见 `docs/visual-redesign.md`，截图见 `docs/screenshots/ui/`。
 
@@ -46,6 +46,10 @@ npm run build && npm run start   # 生产模式（课堂展示更流畅）
 ```
 
 演示账号：`demo / knowverse`（预置历史在界面上标注“预置”）。首页也可以点“体验新旅人开场”，从零走一遍开场流程。演示前运行 `npm run demo:reset` 恢复演示账号的初始状态。
+
+课堂扫码体验使用独立的演示部署。种子数据就绪后运行 `npx tsx scripts/prepare-classroom.ts`，为演示同学发布两套布局。设置 `CLASSROOM_ACCESS_CODE` 为至少 24 位的随机 base64url 字符串，重启后用 `https://演示域名/classroom#邀请码` 生成二维码。扫码访客点击「进入知屿」后获得独立的演示空间，并直接进入演示班宇宙流。开启该入口时，共用演示账号的登录方式关闭。课堂体验实例建议用 `LLM_MODE=demo`，真实资料检索、SQL 执行和数据库写入照常运行。
+
+需要共享展示数据时，可以在独立演示部署中开启 `CLASSROOM_PUBLIC_EXHIBIT=1` 和 `CLASSROOM_READ_ONLY=1`。游客可参观花园、回看教材引用与操作日志，并在 SQL 题里临时试写和格式化。个人会话归档和恢复可在常规账号的书屋中操作。见 [录制路线](docs/demo-scripts.md#课堂展示站录制) 和 [恢复与日志](docs/recovery.md)。
 
 **权限在数据库里**：第 4 步的迁移会创建应用角色 `kv_app` 并授予最小权限，应用通过 `.env` 的 `APP_DATABASE_URL` 以该角色连接；`drizzle/0014_rls.sql` 为 18 张表启用行级安全策略，请求进入时在事务内写入 `app.user_id`，越权读写由 PostgreSQL 直接拦截。演示命令见 `docs/sql/rls.md`，设计说明见 `docs/database-design.md` §8。不配置 `APP_DATABASE_URL` 时应用回退为 `DATABASE_URL`（所有者），功能正常但数据库层隔离不生效。
 
@@ -80,6 +84,7 @@ LLM_TOOL_CALLING=true                        # 服务商不支持 function calli
 | `npm run db:migrate` | 执行 `drizzle/` 中的 migration，并创建 SQL 沙箱 |
 | `npm run db:seed` / `demo:reset` | 写入课程目录、公共资料、题库；重建演示账号 |
 | `npm run db:reset` | 清空本地业务库并重新 migrate + seed（只允许 localhost） |
+| `npm run db:backup` / `db:restore` | 备份业务库和原始资料，恢复到全新的数据库与上传目录，[操作和验收](docs/recovery.md) |
 | `npm run db:generate` | 修改 `src/db/schema.ts` 后生成新的 migration |
 | `npm test` | 集成测试（自动使用独立的 `knowverse_test` 库） |
 | `npm run memory:install` | 旧库补救：手动安装 C5 记忆扩展（新库由迁移 0030 自动完成） |

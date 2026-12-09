@@ -709,10 +709,14 @@ export const studyGroups = pgTable("study_groups", {
   capacity: integer("capacity").notNull(),
   createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
   status: text("status").notNull().default("open"),
+  resultCardId: uuid("result_card_id"),
   createdAt: createdAt(),
 }, (t) => [
   check("study_groups_capacity_ck", sql`${t.capacity} between 2 and 6`),
   check("study_groups_status_ck", sql`${t.status} in ('open','closed')`),
+  foreignKey({ name: "study_groups_result_card_fk", columns: [t.resultCardId], foreignColumns: [knowledgeCards.id] }).onDelete("set null"),
+  check("study_groups_result_closed_ck", sql`${t.resultCardId} is null or ${t.status} = 'closed'`),
+  uniqueIndex("study_groups_result_card_uq").on(t.resultCardId).where(sql`${t.resultCardId} is not null`),
 ]);
 
 export const studyGroupMembers = pgTable("study_group_members", {

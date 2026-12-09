@@ -19,6 +19,7 @@ export type Space = {
 export type PanelKey = "chat" | "history" | "dossier" | "materials" | "practice" | "timeline" | "cards" | "galaxy" | "memory" | "plan" | "report" | "settings";
 export type PanelState = {
   panel: PanelKey | null;
+  classId?: string | null;
   conversationId?: string | null; messageId?: string | null; plantId?: string | null; conceptId?: string | null;
   materialId?: string | null; versionNo?: number | null; chunkId?: string | null;
   attemptId?: string | null; taskVersionId?: string | null; mode?: string | null; draft?: string | null;
@@ -28,6 +29,8 @@ export type GrowthEvent = { id: string; conceptId: string; eventType: string; fr
 
 export type SpaceCtx = {
   space: Space;
+  readOnly: boolean;
+  setViewPreferences: (value: Partial<Pick<Space["user"], "renderMode" | "reducedMotion">>) => void;
   reload: () => Promise<Space | null>;
   open: (p: PanelState) => void;
   panel: PanelState;

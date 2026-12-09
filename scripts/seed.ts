@@ -498,6 +498,12 @@ async function seedDemo(ids: Record<string, string>, subj: Record<string, string
     }
     const g = await c.query(`INSERT INTO study_groups (class_id, concept_id, title, capacity, created_by_user_id) VALUES ($1,$2,'LEFT JOIN 互讲（双人）',2,$3) RETURNING id`, [id, ids["左外连接"], xy]);
     await c.query(`INSERT INTO study_group_members (group_id, user_id) VALUES ($1,$2)`, [g.rows[0].id, xy]);
+    const card = await c.query(`INSERT INTO knowledge_cards (user_id, concept_id) VALUES ($1,$2) RETURNING id`, [xy, ids["左外连接"]]);
+    const version = await c.query(`INSERT INTO card_versions (card_id, version_no, title, body, change_note, drafted_by) VALUES ($1,1,$2,$3,'演示预置','user') RETURNING id`, [
+      card.rows[0].id, "左外连接复习卡（演示）",
+      "## 怎样保留未匹配行\nLEFT JOIN 会保留左表未匹配的行。若要保留这些行并限制右表参与匹配的记录，可以把右表的筛选条件放进 `ON`。\n\n在 `WHERE` 中检查右表字段会在连接后筛选，因此可能把右侧为 NULL 的行排除。",
+    ]);
+    await c.query(`INSERT INTO card_publications (card_version_id,class_id) VALUES ($1,$2)`, [version.rows[0].id,id]);
     return id;
   });
   console.log(`  · 近 30 天学习足迹（预置，用于周报与连续学习演示）`);

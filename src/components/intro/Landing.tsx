@@ -23,7 +23,7 @@ const FEATURES = [
 
 type Phase = "far" | "near" | "question" | "auth";
 
-export function Landing() {
+export function Landing({ showDemo = true }: { showDemo?: boolean }) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("far");
   const [reduced, setReduced] = useState(false);
@@ -95,11 +95,11 @@ export function Landing() {
               <button className="btn-ornate is-primary" onClick={() => { setMode("register"); setPhase("auth"); }}>种下第一颗种子<span aria-hidden="true">→</span></button>
               <button className="btn-ornate" onClick={login}>回到我的星球</button>
             </div>
-            <div className="intro-demo">
+            {showDemo && <div className="intro-demo">
               <span className="intro-demo-label">课堂演示</span>
               <button className="intro-link" disabled={busy} onClick={() => go(() => api("/api/auth/demo", { body: { account: "demo" } }), "/space")}>以演示账号进入 →</button>
               <button className="intro-link is-quiet" disabled={busy} onClick={() => go(() => api("/api/auth/demo", { body: { account: "fresh" } }), "/welcome")}>体验新旅人开场</button>
-            </div>
+            </div>}
             {err && <p className="err" style={{ marginTop: 12 }}>{err}</p>}
           </>
         )}
@@ -118,7 +118,7 @@ export function Landing() {
                 <button className="btn btn-primary" disabled={busy}>{busy ? "请稍候…" : mode === "register" ? "开始" : "进入"}</button>
                 <button type="button" className="btn btn-ghost" onClick={() => setPhase("question")}>返回</button>
               </div>
-              <p className="muted small" style={{ margin: 0 }}>演示账号：demo / knowverse（预置历史均标注“预置”）。</p>
+              {showDemo && <p className="muted small" style={{ margin: 0 }}>演示账号：demo / knowverse（预置历史均标注“预置”）。</p>}
             </div>
           </form>
         )}

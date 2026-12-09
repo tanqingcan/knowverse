@@ -1,7 +1,7 @@
 # 数据字典（自动生成）
 
 > 由 `npm run docs:dictionary` 从 `information_schema` / `pg_indexes` 反向生成，**请勿手工编辑**。
-> 生成时间：2026-11-16T11:52:30.022Z　表数：55
+> 生成时间：2026-12-02T09:42:33.053Z　表数：57
 
 ## 目录
 
@@ -34,6 +34,8 @@
 - [learning_goals](#learning_goals)
 - [learning_intents](#learning_intents)
 - [learning_states](#learning_states)
+- [material_chunk_concepts](#material_chunk_concepts)
+- [material_chunk_embeddings](#material_chunk_embeddings)
 - [material_chunks](#material_chunks)
 - [material_concepts](#material_concepts)
 - [material_versions](#material_versions)
@@ -584,6 +586,40 @@
 
 ---
 
+## material_chunk_concepts
+
+| 列 | 类型 | 可空 | 默认 |
+|---|---|---|---|
+| chunk_id | uuid | 否 |  |
+| concept_id | uuid | 否 |  |
+| source | text | 否 |  |
+| matched_term | text | 是 |  |
+| status | text | 否 | `'candidate'::text` |
+| reviewed_at | timestamp with time zone | 是 |  |
+
+- **主键**：`chunk_id`, `concept_id`
+- **外键**：(chunk_id) → material_chunks(id)；(concept_id) → concepts(id)
+- **CHECK**：`material_chunk_concepts_source_check`, `material_chunk_concepts_status_check`
+- **索引**：`material_chunk_concepts_lookup_idx`, `material_chunk_concepts_pkey`
+
+---
+
+## material_chunk_embeddings
+
+| 列 | 类型 | 可空 | 默认 |
+|---|---|---|---|
+| chunk_id | uuid | 否 |  |
+| model_key | text | 否 |  |
+| embedding | float4[] | 否 |  |
+| indexed_at | timestamp with time zone | 否 | `now()` |
+
+- **主键**：`chunk_id`, `model_key`
+- **外键**：(chunk_id) → material_chunks(id)
+- **CHECK**：`material_chunk_embeddings_embedding_check`, `material_chunk_embeddings_model_key_check`
+- **索引**：`material_chunk_embeddings_pkey`
+
+---
+
 ## material_chunks
 
 | 列 | 类型 | 可空 | 默认 |
@@ -596,6 +632,7 @@
 | heading | text | 是 |  |
 | content | text | 否 |  |
 | created_at | timestamp with time zone | 否 | `now()` |
+| concepts_indexed_at | timestamp with time zone | 是 |  |
 
 - **主键**：`id`
 - **外键**：(version_id) → material_versions(id)
@@ -982,11 +1019,12 @@
 | created_by_user_id | uuid | 否 |  |
 | status | text | 否 | `'open'::text` |
 | created_at | timestamp with time zone | 否 | `now()` |
+| result_card_id | uuid | 是 |  |
 
 - **主键**：`id`
-- **外键**：(class_id) → classes(id)；(concept_id) → concepts(id)；(created_by_user_id) → users(id)
-- **CHECK**：`study_groups_capacity_ck`, `study_groups_status_ck`
-- **索引**：`study_groups_pkey`
+- **外键**：(class_id) → classes(id)；(concept_id) → concepts(id)；(created_by_user_id) → users(id)；(result_card_id) → knowledge_cards(id)
+- **CHECK**：`study_groups_capacity_ck`, `study_groups_result_closed_ck`, `study_groups_status_ck`
+- **索引**：`study_groups_pkey`, `study_groups_result_card_uq`
 
 ---
 
@@ -1088,7 +1126,7 @@
 | display_name | text | 否 |  |
 | password_hash | text | 否 |  |
 | is_demo | boolean | 否 | `false` |
-| timezone | text | 否 | `'Asia/Taipei'::text` |
+| timezone | text | 否 | `'Asia/Shanghai'::text` |
 | reduced_motion | boolean | 否 | `false` |
 | render_mode | text | 否 | `'auto'::text` |
 | onboarded_at | timestamp with time zone | 是 |  |

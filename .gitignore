@@ -2,6 +2,7 @@ node_modules
 .next
 .env
 storage/uploads
+/storage/backups/
 *.tsbuildinfo
 next-env.d.ts
 test-results

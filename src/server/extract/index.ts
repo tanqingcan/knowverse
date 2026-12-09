@@ -1,6 +1,6 @@
 /**
  * 资料内容提取：TXT / Markdown / 文本 PDF / PPTX。
- *  - PPTX 记录页号（第 N 张幻灯片），PDF 记录页码，TXT/MD 记录段落号。
+ *  - PPTX、带原页标记的课件提取稿和 PDF 记录页号，普通 TXT/MD 记录段落号。
  *  - 扫描版 PDF（几乎没有文字层）返回 needs_ocr，不假装解析成功。
  *  - 其它类型只保存元数据，状态为 unsupported。
  */
@@ -66,18 +66,52 @@ export function splitLong(text: string): string[] {
   return out;
 }
 
+/** 识别提取稿的原文件标题与从 1 开始连续的页标。普通 Markdown 沿用段号。 */
+function slideExportPages(lines: string[]) {
+  const first = lines.findIndex(line => line.trim());
+  if (first < 0 || !/^#\s+[^#].*\.pptx\s*$/i.test(lines[first].trim())) return null;
+  const markers = new Map<number, number>();
+  let fence: string | null = null;
+  for (const [i, line] of lines.entries()) {
+    const token = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (token) {
+      if (!fence) fence = token[1];
+      else if (token[1][0] === fence[0] && token[1].length >= fence.length && !token[2].trim()) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const marker = line.match(/^##[ \t]+幻灯片[ \t]+([1-9]\d*)[ \t]*$/);
+    if (!marker) continue;
+    const page = Number(marker[1]);
+    if (page !== markers.size + 1) return null;
+    markers.set(i, page);
+  }
+  return markers.size ? markers : null;
+}
+
 function extractPlain(text: string, markdown: boolean): ExtractResult {
   const chunks: ExtractedChunk[] = [];
   const headings: string[] = [];
+  const input = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+  const slidePages = markdown ? slideExportPages(input) : null;
+  let pageNo: number | null = null;
   // 段号按非空文本块编号（标题也占段号）；标题边界即使没有空行也能识别。
   let paragraph = 0, lines: string[] = [], fenced = false;
   const flush = () => {
     const body = lines.join("\n").trim(); lines = [];
     if (!body) return;
     paragraph++;
-    for (const content of splitLong(body)) chunks.push({ pageNo: null, paragraphNo: paragraph, heading: headings.filter(Boolean).join(" > ") || null, content });
+    for (const content of splitLong(body)) chunks.push({ pageNo, paragraphNo: paragraph, heading: headings.filter(Boolean).join(" > ") || null, content });
   };
-  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+  for (const [i, line] of input.entries()) {
+    const slideNo = slidePages?.get(i);
+    if (slideNo !== undefined) {
+      flush(); paragraph++;
+      pageNo = slideNo;
+      headings.length = 2;
+      headings[1] = `幻灯片 ${slideNo}`;
+      continue;
+    }
     const heading = markdown && !fenced ? line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/) : null;
     if (heading) {
       flush(); paragraph++;
@@ -92,6 +126,7 @@ function extractPlain(text: string, markdown: boolean): ExtractResult {
   }
   flush();
   if (!chunks.length) return { status: "failed", chunks: [], pageCount: null, detail: "文件没有可提取的文字内容" };
+  if (slidePages) return { status: "ready", chunks, pageCount: slidePages.size, detail: `识别到原课件 ${slidePages.size} 张幻灯片，生成 ${chunks.length} 个文本片段` };
   return { status: "ready", chunks, pageCount: null, detail: `提取 ${paragraph} 个文本块（标题计入段号），生成 ${chunks.length} 个片段；长片段重叠最多 80 字符` };
 }
 

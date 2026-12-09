@@ -1,156 +1,216 @@
 "use client";
-/**
- * 班级星系（增强功能）：多颗个人星球；只显示对方公开的内容。
- * 公开学习意愿 → 可解释的互补伙伴匹配；共学小组名额由数据库约束保证不超员。
- */
-import React, { useEffect, useState } from "react";
-import { api } from "@/lib/api";
-import { FlowerBody, FlowerDefs } from "@/components/art/Flower";
-import { STAGE_NAME, type StageKey } from "@/lib/flora";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError } from "@/lib/api";
+import type { ClassCard, ClassGalaxy, ClassMembership, PartnerMatch, StudyGroup } from "@/lib/collaboration";
 import { useSpace } from "../context";
 import { useConcepts } from "../hooks";
+import { ClassFeed } from "./ClassFeed";
+import { GroupDiscussion } from "./GroupDiscussion";
+
+type Intent = { id: string; conceptName: string; direction: "seek" | "offer" };
+type GroupData = { partners: PartnerMatch[]; intents: Intent[]; groups: StudyGroup[] };
+type ClassViewData = { galaxy: ClassGalaxy; cards: ClassCard[]; discussion: GroupData | null };
+const problem = (e: unknown) => e instanceof Error ? e.message : "请求失败，请重试";
 
 export function GalaxyPanel() {
-  const { toast } = useSpace();
-  const [classes, setClasses] = useState<any[] | null>(null);
-  const [cur, setCur] = useState<string | null>(null);
+  const { panel, setPanelPatch, toast, readOnly } = useSpace();
+  const [classes, setClasses] = useState<ClassMembership[] | null>(null);
+  const [error, setError] = useState("");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const load = () => api<any[]>("/api/classes").then((c) => { setClasses(c); if (!cur && c[0]) setCur(c[0].id); });
-  useEffect(() => { load().catch(() => setClasses([])); // eslint-disable-next-line react-hooks/exhaustive-deps
+  const [pending, setPending] = useState(false);
+  const writing = useRef(false);
+  const request = useRef(0);
+  const load = useCallback(async () => {
+    const token = ++request.current;
+    try {
+      const result = await api<ClassMembership[]>("/api/classes");
+      if (token === request.current) { setClasses(result); setError(""); }
+    } catch (e) { if (token === request.current) setError(problem(e)); }
   }, []);
-  return (
-    <div className="panel-body">
-      <div className="row section">
-        {classes?.map((c) => <button key={c.id} className={`chip ${c.id === cur ? "mist" : ""}`} style={{ cursor: "pointer" }} onClick={() => setCur(c.id)}>{c.name} · {c.members} 人</button>)}
-      </div>
-      <div className="row section">
-        <input className="input" style={{ width: 120 }} placeholder="邀请码" value={code} onChange={(e) => setCode(e.target.value)} />
-        <button className="btn btn-ghost btn-sm" disabled={!code.trim()} onClick={async () => { try { const r = await api<any>("/api/classes/join", { body: { code } }); setCode(""); await load(); setCur(r.classId); } catch (e: any) { toast(e.message, "error"); } }}>加入星系</button>
-        <input className="input grow" placeholder="新星系名称" value={name} onChange={(e) => setName(e.target.value)} />
-        <button className="btn btn-ghost btn-sm" disabled={!name.trim()} onClick={async () => { const r = await api<any>("/api/classes", { body: { name } }); setName(""); await load(); setCur(r.classId); }}>创建</button>
-      </div>
-      {classes?.length === 0 && <div className="empty">还没有加入任何班级星系。输入邀请码加入（演示：KV2026）。</div>}
-      {cur && <ClassView id={cur} me={classes?.find((c) => c.id === cur)} onChanged={load} />}
-    </div>
-  );
+  useEffect(() => { void load(); return () => { request.current++; }; }, [load]);
+  const selected = classes?.find(c => c.id === panel.classId) ?? classes?.[0];
+
+  async function enter(create: boolean) {
+    if (readOnly || writing.current) return;
+    writing.current = true; setPending(true);
+    try {
+      const result = await api<{ classId: string }>(create ? "/api/classes" : "/api/classes/join", {
+        body: create ? { name: name.trim() } : { code: code.trim() },
+      });
+      if (create) setName(""); else setCode("");
+      await load();
+      setPanelPatch({ classId: result.classId });
+      toast(create ? "班级已创建，可以复制邀请码" : "已加入班级");
+    } catch (e) { toast(problem(e), "error"); }
+    finally { writing.current = false; setPending(false); }
+  }
+
+  return <div className="panel-body class-workspace">
+    {error && <p role="alert" className="note">{error} <button className="btn btn-quiet btn-sm" onClick={load}>重试班级列表</button></p>}
+    {!classes && !error && <p className="muted">正在加载班级…</p>}
+    {classes && <>
+      {classes.length > 0 && <nav className="row section" aria-label="我的班级">
+        {classes.map(c => <button type="button" className={`chip ${c.id === selected?.id ? "mist" : ""}`} key={c.id}
+          aria-pressed={c.id === selected?.id} onClick={() => setPanelPatch({ classId: c.id })}>{c.name} · {c.members} 人</button>)}
+      </nav>}
+      <details key={classes.length === 0 ? "first" : "more"} open={classes.length === 0 ? true : undefined} className="collab-enroll section">
+        <summary>加入或创建班级</summary>
+        <form className="row" onSubmit={e => { e.preventDefault(); void enter(false); }}>
+          <label className="field grow"><span>班级邀请码</span><input className="input" value={code} maxLength={40} onChange={e => setCode(e.target.value)} /></label>
+          <button className="btn btn-ghost btn-sm" disabled={readOnly || pending || !code.trim()}>加入班级</button>
+        </form>
+        <form className="row" onSubmit={e => { e.preventDefault(); void enter(true); }}>
+          <label className="field grow"><span>新班级名称</span><input className="input" value={name} maxLength={40} onChange={e => setName(e.target.value)} /></label>
+          <button className="btn btn-ghost btn-sm" disabled={readOnly || pending || !name.trim()}>创建班级</button>
+        </form>
+      </details>
+      {selected && <ClassView key={selected.id} me={selected} refreshClasses={load} />}
+    </>}
+  </div>;
 }
 
-function ClassView({ id, me, onChanged }: { id: string; me: any; onChanged: () => void }) {
-  const { toast, space, onGrowth } = useSpace();
-  const { concepts } = useConcepts();
-  const [g, setG] = useState<any>(null);
-  const [partners, setPartners] = useState<any[] | null>(null);
-  const [intents, setIntents] = useState<any[]>([]);
-  const [groups, setGroups] = useState<any[]>([]);
-  const [cards, setCards] = useState<any[]>([]);
-  const [intent, setIntent] = useState({ conceptId: "", direction: "seek" });
-  const [contrib, setContrib] = useState<Record<string, string>>({});
-  const load = async () => {
-    const [a, b, c, d, e] = await Promise.all([api(`/api/classes/${id}`), api<any[]>(`/api/classes/${id}/partners`), api<any[]>(`/api/classes/${id}/intents`), api<any[]>(`/api/classes/${id}/groups`), api<any[]>(`/api/classes/${id}/cards`)]);
-    setG(a); setPartners(b); setIntents(c); setGroups(d); setCards(e);
-  };
-  useEffect(() => { load().catch((e) => toast(e.message, "error")); // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
-  const share = async (patch: any) => { await api(`/api/classes/${id}/sharing`, { body: patch }); onChanged(); load(); };
-  if (!g) return <p className="muted">加载中…</p>;
-  const n = g.planets.length;
-  return (
-    <>
-      <svg className="galaxy-map" viewBox="-200 -120 400 240" role="img" aria-label={`${g.class.name}：${n} 颗公开的星球`}>
-        <ellipse cx={0} cy={0} rx={160} ry={70} fill="none" stroke="#B8ACD9" strokeOpacity={0.18} strokeDasharray="2 5" />
-        {g.planets.map((p: any, i: number) => {
-          const a = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2;
-          const x = Math.cos(a) * 140, y = Math.sin(a) * 62;
-          const uid = `gx-${p.userId.slice(0, 6)}`;
-          return (
-            <g key={p.userId} transform={`translate(${x} ${y})`}>
-              <circle r={p.isMe ? 22 : 18} fill="#8fa587" />
-              <circle r={p.isMe ? 22 : 18} fill="url(#gx-shade)" />
-              {p.natalSpecies && <g transform="translate(0 -14) scale(0.32)"><FlowerDefs uid={uid} color={p.natalColor} /><FlowerBody uid={uid} species={p.natalSpecies} stage="bloom" withGround={false} /></g>}
-              <text y={38} textAnchor="middle" fontSize={10} fill="#F5EEDF">{p.displayName}{p.isMe ? "（我）" : ""}</text>
-              <text y={50} textAnchor="middle" fontSize={8.5} fill="#B8ACD9">{p.planetName}</text>
-            </g>
-          );
-        })}
-        <defs><radialGradient id="gx-shade" cx="35%" cy="30%"><stop offset="0%" stopColor="#fff" stopOpacity={0.35} /><stop offset="100%" stopColor="#101629" stopOpacity={0.5} /></radialGradient></defs>
-        <text x={0} y={4} textAnchor="middle" fontSize={11} fill="#F5EEDF" opacity={0.75}>{g.class.name}</text>
-      </svg>
-      <p className="small muted" style={{ marginTop: 6 }}>邀请码 {g.class.joinCode}。{g.hiddenCount > 0 ? `另有 ${g.hiddenCount} 位成员未公开星球。` : ""}默认什么都不公开，只显示每个人主动打开的内容。</p>
-      {(() => { const target = g.planets.find((p: any) => !p.isMe); return target ? (
-        <p style={{ marginTop: 6 }}><a className="btn btn-soft btn-sm" href={`/visit?user=${target.userId}`}>参观 {target.displayName} 的星球（只读）→</a></p>
-      ) : (
-        <p className="small muted" style={{ marginTop: 6 }}>这个星系里还没有同学公开星球。</p>
-      ); })()}
+function ClassView({ me, refreshClasses }: { me: ClassMembership; refreshClasses: () => Promise<void> }) {
+  const { toast, readOnly } = useSpace(), { concepts } = useConcepts();
+  const [data, setData] = useState<ClassViewData | null>(null);
+  const [view, setView] = useState<"feed" | "groups">("feed");
+  const [focusCardId, setFocusCardId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [reading, setReading] = useState(false), [pending, setPending] = useState(false);
+  const active = useRef(false), writing = useRef(false), inFlight = useRef<AbortController | null>(null);
+  const [conceptId, setConceptId] = useState(""), [direction, setDirection] = useState("seek");
+  const [groupForm, setGroupForm] = useState({ conceptId: "", title: "", capacity: 2 });
+  const groupTitle = useRef<HTMLInputElement>(null);
+  const id = me.id;
+  const reload = useCallback(async () => {
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller; setReading(true);
+    const opts = { signal: controller.signal }, base = `/api/classes/${id}`;
+    try {
+      const detail = view === "groups" ? Promise.all([
+        api<PartnerMatch[]>(base+"/partners", opts), api<Intent[]>(base+"/intents", opts), api<StudyGroup[]>(base+"/groups", opts),
+      ]).then(([partners, intents, groups]) => ({ partners, intents, groups })) : null;
+      const [galaxy, cards, discussion] = await Promise.all([
+        api<ClassGalaxy>(base, opts), api<ClassCard[]>(base+"/cards", opts), detail,
+      ]);
+      if (!controller.signal.aborted) { setData({ galaxy, cards, discussion }); setError(""); }
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        if (e instanceof ApiError && [401, 403, 404].includes(e.status)) setData(null);
+        setError(problem(e));
+      }
+    } finally { if (!controller.signal.aborted) setReading(false); }
+  }, [id, view]);
+  const refresh = useCallback(() => Promise.all([reload(), refreshClasses()]), [reload, refreshClasses]);
+  useEffect(() => {
+    active.current = true; void reload();
+    let frame = 0;
+    const onFocus = () => {
+      if (document.visibilityState !== "visible") return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => { void refresh(); });
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      active.current = false; inFlight.current?.abort(); cancelAnimationFrame(frame);
+      window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [reload, refresh]);
 
-      <div className="section card">
-        <h3>我在这个星系的分享</h3>
-        <label className="row small"><input type="checkbox" checked={!!me?.sharePlanet} onChange={(e) => share({ sharePlanet: e.target.checked })} />公开我的星球与本命花</label>
-        <label className="row small"><input type="checkbox" checked={!!me?.shareStages} onChange={(e) => share({ shareStages: e.target.checked })} />公开植物的成长阶段（不含对话内容）</label>
-        <label className="row small"><input type="checkbox" checked={!!me?.openToPartner} onChange={(e) => share({ openToPartner: e.target.checked })} />参与学习伙伴匹配（只使用下方公开的意愿）</label>
-      </div>
-
-      <div className="section">
+  async function run(action: () => Promise<void>, success?: string) {
+    if (writing.current) return;
+    writing.current = true; setPending(true);
+    try { await action(); if (active.current && success) toast(success); }
+    catch (e) { if (active.current) toast(problem(e), "error"); }
+    finally {
+      if (active.current) { await reload(); setPending(false); }
+      writing.current = false;
+    }
+  }
+  function share(key: "sharePlanet" | "shareStages" | "openToPartner", value: boolean) {
+    void run(async () => { await api(`/api/classes/${id}/sharing`, { body: { [key]: value } }); await refreshClasses(); });
+  }
+  async function copyCode() {
+    try { await navigator.clipboard.writeText(me.joinCode); toast("已复制班级邀请码"); }
+    catch { toast(`班级邀请码为 ${me.joinCode}，可选中文字复制`); }
+  }
+  function readCard(cardId: string) {
+    setFocusCardId(cardId);
+    setView("feed");
+  }
+  const discussion = data?.discussion;
+  const options = concepts.map(c => <option key={c.id} value={c.id}>{c.name} · {c.subjectName}</option>);
+  return <>
+    <div className="row collab-toolbar">
+      <span className="grow">邀请码 <strong>{me.joinCode}</strong></span>
+      <button className="btn btn-quiet btn-sm" onClick={copyCode}>复制邀请码</button>
+      <button className="btn btn-ghost btn-sm" onClick={() => void refresh()} disabled={reading || pending}>刷新班级</button>
+    </div>
+    <nav className="class-feed-nav row" aria-label="班级页面">
+      <button type="button" className="btn btn-sm" aria-pressed={view === "feed"} disabled={pending}
+        onClick={() => { setFocusCardId(null); setView("feed"); }}>宇宙流</button>
+      <button type="button" className="btn btn-sm" aria-pressed={view === "groups"} disabled={pending}
+        onClick={() => setView("groups")}>小组共学</button>
+    </nav>
+    {error && <p role="alert" className="note">{error}</p>}
+    {!data && !error && <p className="muted">正在加载本班共学记录…</p>}
+    {data && <>
+      <details className="collab-disclosure section">
+        <summary>我在本班的分享设置</summary>
+        <label className="row small"><input type="checkbox" checked={me.sharePlanet} disabled={readOnly || pending} onChange={e => share("sharePlanet", e.target.checked)} />在本班公开星球与本命花</label>
+        <label className="row small"><input type="checkbox" checked={me.shareStages} disabled={readOnly || pending || !me.sharePlanet} onChange={e => share("shareStages", e.target.checked)} />随星球分享植物的成长阶段</label>
+        <label className="row small"><input type="checkbox" checked={me.openToPartner} disabled={readOnly || pending} onChange={e => share("openToPartner", e.target.checked)} />参与本班学习伙伴匹配</label>
+      </details>
+      {view === "feed" && <ClassFeed galaxy={data.galaxy} cards={data.cards} focusCardId={focusCardId} />}
+      {view === "groups" && !discussion && !error && <p className="muted">正在加载共学小组…</p>}
+      {view === "groups" && discussion && <>
+      <section className="section">
         <h3>公开学习意愿</h3>
-        <div className="row">
-          {intents.map((x) => <span key={x.id} className={`chip ${x.direction === "seek" ? "rose" : "sage"}`}>{x.direction === "seek" ? "想获得帮助" : "可以帮助"} · {x.conceptName}<button aria-label="撤回" onClick={async () => { await api(`/api/intents/${x.id}`, { method: "DELETE" }); load(); }}>✕</button></span>)}
-        </div>
-        <div className="row" style={{ marginTop: 6 }}>
-          <select className="select" style={{ width: "auto" }} value={intent.direction} onChange={(e) => setIntent({ ...intent, direction: e.target.value })} aria-label="方向"><option value="seek">想获得帮助</option><option value="offer">可以帮助</option></select>
-          <select className="select grow" value={intent.conceptId} onChange={(e) => setIntent({ ...intent, conceptId: e.target.value })} aria-label="知识点">
-            <option value="">选择知识点</option>{concepts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-          <button className="btn btn-ghost btn-sm" disabled={!intent.conceptId} onClick={async () => { await api(`/api/classes/${id}/intents`, { body: intent }); load(); }}>添加</button>
-        </div>
-      </div>
-
-      <div className="section">
-        <h3>互补学习伙伴</h3>
-        {!me?.openToPartner && <p className="small muted">开启“参与学习伙伴匹配”后才会计算。</p>}
-        {partners?.length === 0 && me?.openToPartner && <p className="small muted">暂时没有互补的伙伴。</p>}
-        {partners?.map((p) => (
-          <div key={p.userId} className="card"><div className="row"><b className="grow">{p.displayName}</b>{p.mutual && <span className="chip gold">双向互补</span>}<span className="chip">{p.score} 个知识点</span></div><div className="small">{p.why}</div></div>
-        ))}
-      </div>
-
-      <div className="section">
-        <h3>共学小组</h3>
-        {groups.map((gr) => (
-          <div key={gr.id} className="card">
-            <div className="row"><b className="grow">{gr.title}</b><span className="chip">{gr.conceptName}</span><span className={`chip ${gr.memberCount >= gr.capacity ? "rose" : "sage"}`}>{gr.memberCount}/{gr.capacity}</span></div>
-            <div className="small muted">发起：{gr.creator}</div>
-            {!gr.joined && <button className="btn btn-ghost btn-sm" disabled={gr.memberCount >= gr.capacity} onClick={async () => { try { await api(`/api/groups/${gr.id}/join`, { method: "POST" }); load(); } catch (e: any) { toast(e.message, "error"); load(); } }}>{gr.memberCount >= gr.capacity ? "名额已满" : "申请加入"}</button>}
-            {gr.contributions.map((c: any, i: number) => <div key={i} className="small" style={{ marginTop: 4 }}><b>{c.displayName}</b>（{({ explanation: "讲解", question: "提问", review: "复核" } as any)[c.kind]}）：{c.content}</div>)}
-            {gr.joined && (
-              <div className="row" style={{ marginTop: 6 }}>
-                <input className="input grow" placeholder="写下你的讲解（记为团队贡献证据）" value={contrib[gr.id] ?? ""} onChange={(e) => setContrib({ ...contrib, [gr.id]: e.target.value })} />
-                <button className="btn btn-ghost btn-sm" disabled={!contrib[gr.id]?.trim()} onClick={async () => { const r = await api<any>(`/api/groups/${gr.id}/contributions`, { body: { kind: "explanation", content: contrib[gr.id] } }); setContrib({ ...contrib, [gr.id]: "" }); onGrowth(r.growth); load(); }}>提交</button>
-              </div>
-            )}
+        <div className="row">{discussion.intents.map(x => <span key={x.id} className={`chip ${x.direction === "seek" ? "rose" : "sage"}`}>
+          {x.direction === "seek" ? "想获得帮助" : "可以帮助"} · {x.conceptName}
+          <button disabled={readOnly || pending} aria-label={`撤回${x.conceptName}的${x.direction === "seek" ? "求助" : "辅导"}意愿`}
+            onClick={() => run(async () => { await api(`/api/intents/${x.id}`, { method: "DELETE" }); })}>✕</button>
+        </span>)}</div>
+        <form className="row collab-inline" onSubmit={e => { e.preventDefault(); void run(async () => {
+          await api(`/api/classes/${id}/intents`, { body: { direction, conceptId } }); setConceptId("");
+        }, "学习意愿已保存"); }}>
+          <select className="select" aria-label="意愿方向" value={direction} onChange={e => setDirection(e.target.value)}><option value="seek">想获得帮助</option><option value="offer">可以帮助</option></select>
+          <select className="select grow" aria-label="意愿知识点" value={conceptId} onChange={e => setConceptId(e.target.value)}><option value="">选择知识点</option>{options}</select>
+          <button className="btn btn-ghost btn-sm" disabled={readOnly || !conceptId || pending}>保存意愿</button>
+        </form>
+      </section>
+      <section className="section"><h3>互补学习伙伴</h3>
+        {!me.openToPartner && <p className="small muted">在分享设置中开启匹配后，可按本班同学的互补意愿寻找伙伴。</p>}
+        {me.openToPartner && !discussion.partners.length && <p className="small muted">同一知识点上，一个人求助、另一个人愿意辅导时，这里就会显示匹配理由。</p>}
+        {discussion.partners.map(p => {
+          const group = discussion.groups.find(g => g.creatorId === p.userId && g.conceptId === p.topicId && g.status === "open" && (g.joined || g.memberCount < g.capacity));
+          return <div className="card" key={p.userId}>
+            <div className="row"><strong className="grow">{p.displayName}</strong>{p.mutual && <span className="chip gold">双向互补</span>}<span className="small">{p.score} 个知识点</span></div>
+            <p className="small">{p.why}</p>
+            {group ? <button className="btn btn-quiet btn-sm" onClick={() => document.getElementById(`study-group-${group.id}`)?.focus()}>查看「{group.title}」</button> :
+              <button className="btn btn-quiet btn-sm" onClick={() => { setGroupForm({ conceptId: p.topicId, title: `${p.topicName}互学`, capacity: 2 }); groupTitle.current?.focus(); }}>围绕「{p.topicName}」发起小组</button>}
+          </div>;
+        })}
+      </section>
+      <section className="section"><h3>共学小组</h3>
+        <p className="small muted">本班成员可以阅读讨论，加入小组后可以提问、讲解和复核。</p>
+        {discussion.groups.map(group => <GroupDiscussion key={group.id} group={group} pending={pending} run={run}
+          result={data.cards.find(card => card.cardId === group.resultCardId)} readCard={readCard} />)}
+        <form className="collab-new-group card" onSubmit={e => { e.preventDefault(); void run(async () => {
+          await api(`/api/classes/${id}/groups`, { body: groupForm }); setGroupForm({ conceptId: "", title: "", capacity: 2 });
+        }, "共学小组已创建，本班同学可以加入"); }}>
+          <h4>发起小组</h4>
+          <div className="row">
+            <label className="field grow"><span id="new-group-topic-label">小组知识点</span><select className="select" aria-labelledby="new-group-topic-label" value={groupForm.conceptId} onChange={e => setGroupForm({ ...groupForm, conceptId: e.target.value })}><option value="">选择知识点</option>{options}</select></label>
+            <label className="field"><span id="new-group-capacity-label">小组名额</span><select className="select" aria-labelledby="new-group-capacity-label" value={groupForm.capacity} onChange={e => setGroupForm({ ...groupForm, capacity: Number(e.target.value) })}>{[2,3,4,5,6].map(n => <option key={n} value={n}>{n} 人</option>)}</select></label>
           </div>
-        ))}
-        <NewGroup classId={id} onDone={load} plants={space.plants} />
-      </div>
-
-      {cards.length > 0 && (
-        <div className="section"><h3>班级公开学习卡</h3>
-          {cards.map((c) => <div key={c.versionId} className="card"><b>{c.title}</b> <span className="small muted">v{c.versionNo} · {c.author} · {c.conceptName}</span></div>)}
-        </div>
-      )}
-      <p className="small muted">成员的阶段只在对方公开时显示，例如：{g.planets.filter((p: any) => p.plants && !p.isMe).slice(0, 1).map((p: any) => `${p.displayName}：${p.plants.map((x: any) => `${x.conceptName}·${STAGE_NAME[x.stage as StageKey]}`).join("、")}`)}</p>
-    </>
-  );
-}
-
-function NewGroup({ classId, onDone, plants }: { classId: string; onDone: () => void; plants: any[] }) {
-  const { toast } = useSpace();
-  const [f, setF] = useState({ conceptId: "", title: "", capacity: 2 });
-  return (
-    <div className="row" style={{ marginTop: 8 }}>
-      <select className="select" style={{ width: "auto" }} value={f.conceptId} onChange={(e) => setF({ ...f, conceptId: e.target.value })} aria-label="知识点"><option value="">知识点</option>{plants.map((p) => <option key={p.id} value={p.conceptId}>{p.conceptName}</option>)}</select>
-      <input className="input grow" placeholder="小组名称" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-      <select className="select" style={{ width: "auto" }} value={f.capacity} onChange={(e) => setF({ ...f, capacity: Number(e.target.value) })} aria-label="名额">{[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n} 人</option>)}</select>
-      <button className="btn btn-ghost btn-sm" disabled={!f.conceptId || !f.title.trim()} onClick={async () => { try { await api(`/api/classes/${classId}/groups`, { body: f }); setF({ conceptId: "", title: "", capacity: 2 }); onDone(); } catch (e: any) { toast(e.message, "error"); } }}>发起</button>
-    </div>
-  );
+          <div className="row"><label className="field grow"><span>小组名称</span><input className="input" maxLength={60} ref={groupTitle} value={groupForm.title} onChange={e => setGroupForm({ ...groupForm, title: e.target.value })} /></label>
+            <button className="btn btn-primary btn-sm" disabled={readOnly || pending || !groupForm.conceptId || !groupForm.title.trim()}>创建共学小组</button></div>
+        </form>
+      </section>
+      </>}
+    </>}
+  </>;
 }

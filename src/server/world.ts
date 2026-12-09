@@ -2,7 +2,7 @@
  * 星球世界：用户 → 星球；学科 → 花圃；知识点 → 植物；目标 → 探索路线
  */
 import type { PoolClient } from "pg";
-import { q, q1, withTx } from "@/db";
+import { currentUserReadOnly, q, q1, withTx } from "@/db";
 import type { CurrentUser } from "./auth";
 import { AppError, notFound } from "./errors";
 import { SPECIES, PALETTE } from "@/lib/flora";
@@ -145,7 +145,7 @@ export async function plantDossier(user: CurrentUser, plantId: string) {
                       JOIN concepts k ON k.id = p.concept_id JOIN subjects s ON s.id = k.subject_id
                       WHERE p.id = $1 AND pl.user_id = $2`, [plantId, user.id]);
   if (!p) throw notFound("植物");
-  await q(`UPDATE users SET last_plant_id = $2 WHERE id = $1`, [user.id, plantId]);
+  if (!currentUserReadOnly()) await q(`UPDATE users SET last_plant_id = $2 WHERE id = $1`, [user.id, plantId]);
   const growth = await growthExplanation(user.id, p.conceptId);
   const qa = await q(`SELECT DISTINCT ON (qm.id) qm.id AS "questionId", qm.conversation_id AS "conversationId", qm.content AS question, qm.created_at AS "createdAt",
                              mc.status, c.title, c.origin, to_char(qm.created_at AT TIME ZONE $3, 'YYYY-MM-DD HH24:MI') AS "localTime"

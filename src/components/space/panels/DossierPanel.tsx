@@ -11,7 +11,7 @@ const EVT: Record<string, string> = { planted: "种下", natal_chosen: "本命�
 const VERDICT: Record<string, string> = { correct: "正确", partial: "部分正确", incorrect: "未通过", ungraded: "未评分" };
 
 export function DossierPanel() {
-  const { panel, open, reload, onGrowth, toast, space } = useSpace();
+  const { panel, open, reload, onGrowth, toast, space, readOnly } = useSpace();
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [editLook, setEditLook] = useState(false);
@@ -85,11 +85,11 @@ export function DossierPanel() {
       <div className="row section">
         <button className="btn btn-primary btn-sm" onClick={() => open({ panel: "chat", conceptId: plant.conceptId, conversationId: null })}>问星灯</button>
         <button className="btn btn-ghost btn-sm" onClick={() => open({ panel: "practice", conceptId: plant.conceptId })}>做练习</button>
-        <button className="btn btn-ghost btn-sm" onClick={() => setNoteOpen(!noteOpen)}>写笔记</button>
+        <button className="btn btn-ghost btn-sm" disabled={readOnly} onClick={() => setNoteOpen(!noteOpen)}>写笔记</button>
         <button className="btn btn-ghost btn-sm" onClick={() => open({ panel: "history", conceptId: plant.conceptId })}>检索相关问答</button>
         <button className="btn btn-ghost btn-sm" onClick={() => open({ panel: "materials", conceptId: plant.conceptId })}>查教材出处</button>
-        <button className="btn btn-ghost btn-sm" onClick={() => open({ panel: "cards", conceptId: plant.conceptId, draft: "1" })}>整理学习卡</button>
-        <button className="btn btn-quiet btn-sm" onClick={selfReport} title="记录为自述理解，不推动阶段">我觉得我理解了</button>
+        <button className="btn btn-ghost btn-sm" disabled={readOnly} onClick={() => open({ panel: "cards", conceptId: plant.conceptId, draft: "1" })}>整理学习卡</button>
+        <button className="btn btn-quiet btn-sm" disabled={readOnly} onClick={selfReport} title="记录为自述理解，不推动阶段">我觉得我理解了</button>
       </div>
       {noteOpen && (
         <div className="card section">
@@ -117,7 +117,7 @@ export function DossierPanel() {
                 </div>
               )}
             </div>
-            <div>{!e.revokedAt && <button className="btn btn-quiet btn-sm" onClick={() => setRevoking(revoking === e.id ? null : e.id)}>修正</button>}</div>
+            <div>{!e.revokedAt && <button className="btn btn-quiet btn-sm" disabled={readOnly} onClick={() => setRevoking(revoking === e.id ? null : e.id)}>修正</button>}</div>
           </div>
         ))}
       </div>
@@ -144,7 +144,9 @@ export function DossierPanel() {
           {d.attempts.map((a: any) => (
             <div key={a.id} className="ev">
               <div className="small muted">{fmtTime(a.submittedAt)}</div>
-              <div>{a.title} <span className="small muted">v{a.versionNo}{a.isVariant ? " · 变式" : ""} · {a.mode === "guided" ? "引导" : a.mode === "diagnostic" ? "诊断" : "独立"}{a.hints ? ` · 提示 ${a.hints} 次` : ""}</span></div>
+              <div>{a.title} <span className="small muted">v{a.versionNo}{a.isVariant ? " · 变式" : ""} · {a.mode === "guided" ? "引导" : a.mode === "diagnostic" ? "诊断" : "独立"}{a.hints ? ` · 提示 ${a.hints} 次` : ""}</span>
+                {readOnly && <button className="btn btn-quiet btn-sm" onClick={() => open({ panel: "practice", attemptId: a.id })}>查看作答</button>}
+              </div>
               <div className={`verdict ${a.verdict}`} style={{ fontSize: 13 }}>{VERDICT[a.verdict] ?? a.verdict}</div>
             </div>
           ))}
@@ -162,7 +164,7 @@ export function DossierPanel() {
 
       <div className="section">
         <h3>外观 <span className="small muted">只代表喜好，不影响学习记录</span></h3>
-        {!editLook ? <button className="btn btn-ghost btn-sm" onClick={() => setEditLook(true)}>更换花种或花色</button> : (
+        {!editLook ? <button className="btn btn-ghost btn-sm" disabled={readOnly} onClick={() => setEditLook(true)}>更换花种或花色</button> : (
           <div className="stack">
             <div className="species-grid">
               {SPECIES.map((s) => (

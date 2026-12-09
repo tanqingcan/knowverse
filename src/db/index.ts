@@ -3,11 +3,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
 
+type RequestUser = { userId: string; readOnly?: boolean };
 declare global {
   // eslint-disable-next-line no-var
   var __kvPool: Pool | undefined;
   // eslint-disable-next-line no-var
-  var __kvAls: AsyncLocalStorage<{ userId: string }> | undefined;
+  var __kvAls: AsyncLocalStorage<RequestUser> | undefined;
 }
 
 /**
@@ -15,14 +16,17 @@ declare global {
  * authed() 路由进入时调用 runAsUser(user.id)，此后该异步链上的每个查询都会在事务内
  * 执行 set_config('app.user_id', …)，数据库的行级安全策略据此过滤。
  */
-const als: AsyncLocalStorage<{ userId: string }> =
-  globalThis.__kvAls ?? (globalThis.__kvAls = new AsyncLocalStorage<{ userId: string }>());
+const als: AsyncLocalStorage<RequestUser> =
+  globalThis.__kvAls ?? (globalThis.__kvAls = new AsyncLocalStorage<RequestUser>());
 
-export function runAsUser<T>(userId: string, fn: () => T): T {
-  return als.run({ userId }, fn);
+export function runAsUser<T>(userId: string, fn: () => T, opts: { readOnly?: boolean } = {}): T {
+  return als.run({ userId, readOnly: opts.readOnly }, fn);
 }
 export function currentUserId(): string | undefined {
   return als.getStore()?.userId;
+}
+export function currentUserReadOnly() {
+  return als.getStore()?.readOnly === true;
 }
 
 function makePool() {
@@ -52,7 +56,8 @@ async function applyUserContext(c: PoolClient) {
 export async function withTx<T>(fn: (c: PoolClient) => Promise<T>, opts: { isolation?: "READ COMMITTED" | "REPEATABLE READ" | "SERIALIZABLE" } = {}): Promise<T> {
   const c = await pool.connect();
   try {
-    await c.query(opts.isolation ? `BEGIN ISOLATION LEVEL ${opts.isolation}` : "BEGIN");
+    const isolation = opts.isolation ? ` ISOLATION LEVEL ${opts.isolation}` : "";
+    await c.query(`BEGIN${isolation}${currentUserReadOnly() ? " READ ONLY" : ""}`);
     await applyUserContext(c);
     const r = await fn(c);
     await c.query("COMMIT");
@@ -81,7 +86,7 @@ export async function q<T = any>(text: string, params: unknown[] = [], client?: 
   }
   const c = await pool.connect();
   try {
-    await c.query("BEGIN");
+    await c.query(currentUserReadOnly() ? "BEGIN READ ONLY" : "BEGIN");
     await applyUserContext(c);
     const r = await c.query(text, params as any[]);
     await c.query("COMMIT");

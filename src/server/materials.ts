@@ -229,6 +229,7 @@ export type MaterialHit = {
 };
 
 export function locationLabel(h: { fileType: string; pageNo: number | null; paragraphNo: number | null }) {
+  if (h.fileType === "md" && h.pageNo != null) return `原课件第 ${h.pageNo} 张（提取稿）`;
   if (h.pageNo != null) return h.fileType === "pptx" ? `第 ${h.pageNo} 页幻灯片` : `第 ${h.pageNo} 页`;
   if (h.paragraphNo != null) return `第 ${h.paragraphNo} 段`;
   return "全文";
